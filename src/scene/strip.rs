@@ -1,6 +1,6 @@
 //! The compact strip: one line for each account, with its label, the
 //! weekly row (or the row with the least left when there is none), that
-//! row's reading and reset, and a bar. No line names its row.
+//! row's reset and reading, and a bar. No line names its row.
 
 use ullage_cli::usage_view::{Reading, UsageCard, UsageRow};
 
@@ -163,12 +163,38 @@ pub(super) fn build(
     let row_height = ROW_HEIGHT * scale;
     let left = PAD_SIDE + ROW_PAD;
     let right = inner_width - PAD_SIDE - ROW_PAD;
-    // Shared columns from the right: bar, reset, then the right edge of the
-    // readings. The reset column keeps its room when a line has no reset.
-    // Each line lays out its own reading and label.
+    // Shared columns from the right: bar, reading, then reset. The reading
+    // column is as wide as the widest reading wants, but no wider than the
+    // room the labels leave it; a reading that does not fit gives up its
+    // prefix, then is cut back. The reset column keeps its room when a line
+    // has no reset. Each line lays out its own label.
     let bar_x = right - BAR_WIDTH;
-    let reset_right = bar_x - COLUMN_GAP;
-    let reading_right = reset_right - reset_col - COLUMN_GAP;
+    let reading_right = bar_x - COLUMN_GAP;
+    let label_room = lines
+        .iter()
+        .map(|line| {
+            let full = text_box_width(measure, &line.label, fonts.label);
+            if roomy {
+                full
+            } else {
+                full.min(MIN_LABEL_WIDTH)
+            }
+        })
+        .fold(0.0f32, f32::max);
+    let wanted = lines
+        .iter()
+        .map(|line| {
+            let reading = line_reading(line.row);
+            let actual = text_box_width(measure, &reading.value, fonts.value)
+                + reading
+                    .prefix
+                    .map_or(0.0, |word| prefix_width(word, &fonts, measure));
+            actual.max(reserved_reading_width(line.row, &fonts, measure))
+        })
+        .fold(0.0f32, f32::max);
+    let room = (reading_right - left - label_room - COLUMN_GAP - reset_col - COLUMN_GAP).max(0.0);
+    let reading_col = wanted.min(room);
+    let reset_right = reading_right - reading_col - COLUMN_GAP;
 
     for (index, line) in lines.iter().enumerate() {
         let y = index as f32 * row_height;
@@ -184,13 +210,8 @@ pub(super) fn build(
         let prefix = reading
             .prefix
             .map(|word| (word, prefix_width(word, &fonts, measure)));
-        let label_room = if roomy {
-            label_full
-        } else {
-            label_full.min(MIN_LABEL_WIDTH)
-        };
         let fit = fit_reading(
-            reading_right - left - label_room - COLUMN_GAP,
+            reading_col,
             text_box_width(measure, &reading.value, fonts.value),
             prefix.map_or(0.0, |(_, width)| width),
         );
@@ -203,12 +224,10 @@ pub(super) fn build(
             Align::Right,
             fit.value_cut,
         ));
-        let mut reading_left = reading_right - fit.value;
         if let Some((word, width)) = prefix.filter(|_| fit.prefix) {
-            reading_left -= width;
             body.shapes.push(text(
                 Rect::new(
-                    reading_left,
+                    reading_right - fit.value - width,
                     y,
                     text_box_width(measure, word, fonts.prefix),
                     row_height,
@@ -252,7 +271,7 @@ pub(super) fn build(
         }
 
         // The label, cut back with an ellipsis when it is too long.
-        let avail = (reading_left - COLUMN_GAP - left).max(0.0);
+        let avail = (reset_right - reset_col - COLUMN_GAP - left).max(0.0);
         body.shapes.push(text(
             Rect::new(left, y, label_full.min(avail), row_height),
             line.label.clone(),
@@ -274,9 +293,8 @@ struct ReadingFit {
     value_cut: bool,
 }
 
-/// Fits a reading into `room`, the space between the label's reserved
-/// width and the right edge of the readings. `prefix` is the prefix with
-/// the space after it, 0 without one. What does not fit gives way in this
+/// Fits a reading into `room`, the width of the shared reading column.
+/// `prefix` is the prefix with the space after it, 0 without one. What does not fit gives way in this
 /// order: the prefix, then the value is cut back.
 fn fit_reading(room: f32, value: f32, prefix: f32) -> ReadingFit {
     let room = room.max(0.0);
@@ -304,7 +322,7 @@ mod tests {
     use super::super::cards::tests::{card, row, sample_cards};
     use super::super::testing::*;
     use super::super::*;
-    use super::{ReadingFit, fit_reading};
+    use super::{ReadingFit, fit_reading, reset_text};
     use crate::prefs::Layout;
 
     pub(super) fn input<'a>(cards: &'a [UsageCard]) -> Input<'a> {
@@ -522,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_label_is_cut_back_before_it_touches_the_reading() {
+    fn a_long_label_is_cut_back_before_it_touches_the_reset_column() {
         let cards = vec![card(
             "a-provider-with-a-very-long-name",
             None,
@@ -536,9 +554,11 @@ mod tests {
         )];
         let scene = build(&input(&cards), &FakeMeasure);
         let label = text_of(&scene.content, "a-provider-with-a-very-long-name");
-        let reading = text_of(&scene.content, "99%");
+        let reset = text_of(&scene.content, &reset_text(86_400));
         assert!(label.ellipsis);
-        assert_eq!(label.rect.right() + 8.0, reading.rect.x);
+        // The reset column is 41 wide (`36h00m`) and right-aligned.
+        assert_eq!(label.rect.right() + 8.0, reset.rect.right() - 41.0);
+        assert_lines_fit(&scene);
     }
 
     #[test]
@@ -568,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reset_sits_between_the_reading_and_the_bar() {
+    fn the_reset_sits_between_the_label_and_the_reading() {
         // The weekly row, 4 days off.
         let cards = sample_cards(1);
         let scene = build(&input(&cards), &FakeMeasure);
@@ -579,10 +599,10 @@ mod tests {
         );
         let reading = text_of(&scene.content, "73%");
         // The window's width, less the 1 DIP frame, 4 of padding and 8 inside
-        // the row: the bar starts 24 DIPs further left, the reset 8 before it.
+        // the row: the bar starts 24 DIPs further left, the reading 8 before it.
         let bar_x = scene.width - 2.0 - 4.0 - 8.0 - 24.0;
-        assert_eq!(reset.rect.right(), bar_x - 8.0);
-        assert!(reading.rect.right() + 8.0 <= reset.rect.x);
+        assert_eq!(reading.rect.right(), bar_x - 8.0);
+        assert!(reset.rect.right() + 8.0 <= reading.rect.x);
     }
 
     #[test]
@@ -615,16 +635,22 @@ mod tests {
             .filter(|t| t.color == Role::Sub)
             .count();
         assert_eq!(resets, 2, "the codex and grok lines have no reset");
-        // The reading column ends before the reset column, which is as wide as
-        // `36h00m`: 6 characters of 6.6 DIPs, rounded up, plus one.
-        let reset_right = scene.width - 2.0 - 4.0 - 8.0 - 24.0 - 8.0;
-        assert_eq!(days.rect.right(), reset_right);
+        // The readings end 8 before the bar; the reset column ends 8 before
+        // the widest of them.
+        let reading_right = scene.width - 2.0 - 4.0 - 8.0 - 24.0 - 8.0;
         let reading = text_of(&scene.content, "50%");
-        assert_eq!(reading.rect.right(), reset_right - 41.0 - 8.0);
+        assert_eq!(reading.rect.right(), reading_right);
+        let reading_left = texts(&scene.content)
+            .iter()
+            .filter(|t| t.rect.right() == reading_right)
+            .map(|t| t.rect.x)
+            .fold(f32::MAX, f32::min);
+        assert_eq!(days.rect.right(), reading_left - 8.0);
+        assert_lines_fit(&scene);
     }
 
     #[test]
-    fn without_any_reset_the_reading_keeps_the_room_of_the_reset_column() {
+    fn without_any_reset_the_label_stops_at_the_reset_column() {
         let cards = vec![card(
             "codex",
             None,
@@ -633,10 +659,11 @@ mod tests {
         )];
         let scene = build(&input(&cards), &FakeMeasure);
         let reading = text_of(&scene.content, "50%");
-        assert_eq!(
-            reading.rect.right(),
-            scene.width - 2.0 - 4.0 - 8.0 - 24.0 - 8.0 - 41.0 - 8.0
-        );
+        let reading_right = scene.width - 2.0 - 4.0 - 8.0 - 24.0 - 8.0;
+        assert_eq!(reading.rect.right(), reading_right);
+        // The reset column (41 wide) keeps its room left of the reading.
+        let label = text_of(&scene.content, "codex");
+        assert!(label.rect.right() + 8.0 + 41.0 + 8.0 <= reading.rect.x);
     }
 
     /// Fails when two texts of one line overlap or a text leaves the strip.

@@ -185,11 +185,11 @@ fn the_reading_column_is_at_least_72_and_then_as_wide_as_the_widest_reading() {
         (end, card.x)
     };
     let _ = name_width;
-    // A short reading: the column is 72 wide, ending 10 before the reset
-    // column (72 wide) and the bar (68 wide).
+    // The reading column ends 10 before the bar (68 wide), with the reset
+    // column left of it.
     let (end, card_x) = reading_left(Reading::Remaining("9%".into()), "9%");
     let inner_right = card_x + 400.0 - 2.0 - 20.0 - 1.0 - 12.0;
-    assert_eq!(end, inner_right - 68.0 - 10.0 - 72.0 - 10.0);
+    assert_eq!(end, inner_right - 68.0 - 10.0);
     // A long one moves nothing on the right, only the name column shrinks.
     let (end_long, _) = reading_left(Reading::Credits("120 of 500".into()), "120 of 500");
     assert_eq!(end_long, end);

@@ -299,10 +299,11 @@ fn row_shapes(
     sizes: &Sizes,
     measure: &dyn Measure,
 ) {
+    // Columns from the right: bar, reading, then reset.
     let bar_x = ix + inner - BAR_WIDTH;
-    let reset_right = bar_x - COLUMN_GAP;
-    let reading_right = reset_right - RESET_WIDTH - COLUMN_GAP;
-    let name_width = (reading_right - reading_col - COLUMN_GAP - ix).max(0.0);
+    let reading_right = bar_x - COLUMN_GAP;
+    let reset_right = reading_right - reading_col - COLUMN_GAP;
+    let name_width = (reset_right - RESET_WIDTH - COLUMN_GAP - ix).max(0.0);
 
     // Name, and the faint `off` after it.
     let name_font = font(FontKind::Mono, sizes.size(13.0), 400);
