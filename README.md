@@ -1,7 +1,14 @@
+<div align="center">
+
+<img src="packaging/windows/app-icon.svg" alt="ullage-win logo" width="128">
+
 # ullage-win
 
-A floating Windows window that shows the subscription usage of every account
-your [ullage](https://github.com/dualface/ullage-cli) daemon knows.
+A floating Windows window that shows the subscription usage of every account your [ullage](https://github.com/dualface/ullage-cli) daemon knows.
+
+</div>
+
+[![ullage-win - Floating Windows Widget for AI Quotas](docs/star-please.png)](https://github.com/dualface/ullage-win)
 
 ## Requirements
 
@@ -48,4 +55,18 @@ See [docs/remote-daemon.md](docs/remote-daemon.md) for the details.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).
+
+---
+
+## Author & More Projects
+
+Created by **dualface** — [Homepage](https://dualface.dev/) | [X (@dualface)](https://x.com/dualface) | [Email](mailto:dualface@gmail.com)
+
+- [QuickTUI](https://quicktui.ai/): a full terminal for any coding agent, on your phone. Self-hosted, direct connection. Free for a single host.
+- [Kander](https://github.com/dualface/kander): strict rule-driven multi-agent kanban orchestration with built-in independent review and delivery gates.
+- [Ullage](https://github.com/dualface/ullage-cli): a local daemon and CLI that shows subscription usage for Claude, ChatGPT, Grok, Cursor, and more.
+- [craft-skills](https://github.com/dualface/craft-skills): pure-text operational Agent Skills for catching silent engineering bugs, sharpening interface copy, and elevating UI craft.
+- [ste-zh](https://github.com/dualface/ste-zh): an agent skill that makes agents report results in Simplified Chinese by ASD-STE100 principles: conclusion first, fixed status words, explicit verification state.
+- [ste-zht](https://github.com/dualface/ste-zht): Traditional Chinese (繁體中文) edition of the ASD-STE100 agent reporting skill.
+- [ask-user-question](https://github.com/dualface/ask-user-question): an agent skill that makes agents ask you to decide through their structured question tool, with a numbered text format as the fallback.
