@@ -3,8 +3,8 @@
 use ullage_cli::usage_view::{DayDot, ResetView, UsageCard, UsageNotice, UsageRow, reset_view};
 
 use super::{
-    Align, CARD_GAP, CONTENT_PAD_BOTTOM, CONTENT_PAD_SIDE, CONTENT_PAD_TOP, Content, DotFill,
-    FontKind, Icon, Measure, Rect, Shape, font, text, text_box_width,
+    Align, BORDER, CARD_GAP, CONTENT_PAD_BOTTOM, CONTENT_PAD_SIDE, CONTENT_PAD_TOP, Content,
+    DotFill, FontKind, Icon, Measure, Rect, Shape, font, text, text_box_width,
 };
 use crate::display::{BAR_CELLS, Bar, ReadingText, bar, reading_text};
 use crate::prefs::Layout;
@@ -138,6 +138,104 @@ fn card_frame(rect: Rect) -> Shape {
     }
 }
 
+fn reading_column_width(cards: &[UsageCard], sizes: &Sizes, measure: &dyn Measure) -> f32 {
+    let value_font = font(FontKind::Mono, sizes.size(13.0), 600);
+    let prefix_font = font(FontKind::Mono, sizes.size(12.0), 400);
+    cards
+        .iter()
+        .flat_map(|card| &card.rows)
+        .map(|row| {
+            reading_width(
+                &reading_text(&row.reading, row.severity),
+                value_font,
+                prefix_font,
+                measure,
+            )
+        })
+        .fold(MIN_READING_WIDTH, f32::max)
+}
+
+fn reset_width(row: &UsageRow, sizes: &Sizes, measure: &dyn Measure) -> f32 {
+    let Some(seconds) = row.resets_in else {
+        return 0.0;
+    };
+    match reset_view(seconds) {
+        ResetView::Countdown(label) => {
+            text_box_width(measure, &label, font(FontKind::Mono, sizes.size(12.0), 400))
+        }
+        ResetView::Days(dots) => {
+            dots.len() as f32 * DOT_DIAMETER + (dots.len() - 1) as f32 * DOT_GAP
+        }
+        ResetView::Far(days) => {
+            let label = format!("{days}d");
+            measure
+                .width(&label, font(FontKind::Mono, sizes.size(11.0), 400))
+                .ceil()
+                + 16.0
+        }
+    }
+}
+
+fn reset_column_width(cards: &[UsageCard], sizes: &Sizes, measure: &dyn Measure) -> f32 {
+    cards
+        .iter()
+        .flat_map(|card| &card.rows)
+        .map(|row| reset_width(row, sizes, measure))
+        .fold(RESET_WIDTH, f32::max)
+}
+
+/// The window width that fits every card without cutting any title, row
+/// name, reset, reading or notice tag.
+pub(super) fn needed_width(
+    cards: &[UsageCard],
+    layout: Layout,
+    scale: f32,
+    measure: &dyn Measure,
+) -> f32 {
+    let sizes = Sizes { scale };
+    let columns = if layout == Layout::Columns { 2 } else { 1 };
+    let reading_col = reading_column_width(cards, &sizes, measure);
+    let reset_col = reset_column_width(cards, &sizes, measure);
+    let provider_font = font(FontKind::Mono, sizes.size(13.0), 700);
+    let plan_font = font(FontKind::Mono, sizes.size(12.0), 400);
+    let account_font = plan_font;
+    let name_font = font(FontKind::Mono, sizes.size(13.0), 400);
+    let notice_font = font(FontKind::Ui, 12.0, 400);
+    let off_w = text_box_width(measure, " off", name_font);
+
+    let mut inner = 0.0f32;
+    for card in cards {
+        let provider_w = text_box_width(measure, &card.title.provider, provider_font);
+        let plan_w = card
+            .title
+            .plan
+            .as_deref()
+            .filter(|plan| !plan.is_empty())
+            .map(|plan| text_box_width(measure, plan, plan_font));
+        let account_w = text_box_width(measure, &card.title.account, account_font);
+        let title_w = provider_w + plan_w.map_or(0.0, |w| COLUMN_GAP + w) + COLUMN_GAP + account_w;
+        inner = inner.max(title_w);
+
+        for row in &card.rows {
+            let name_w =
+                text_box_width(measure, &row.name, name_font) + if row.off { off_w } else { 0.0 };
+            let row_w =
+                name_w + COLUMN_GAP + reset_col + COLUMN_GAP + reading_col + COLUMN_GAP + BAR_WIDTH;
+            inner = inner.max(row_w);
+        }
+
+        for notice in &card.notices {
+            let label = notice_text(notice.to_owned());
+            let tag_w = 8.0 + 12.0 + 6.0 + text_box_width(measure, &label, notice_font) + 8.0;
+            inner = inner.max(tag_w);
+        }
+    }
+
+    let card_width = inner + 2.0 + 2.0 * CARD_PAD_SIDE;
+    let area = columns as f32 * card_width + (columns - 1) as f32 * CARD_GAP;
+    (2.0 * BORDER + 2.0 * CONTENT_PAD_SIDE + area).ceil()
+}
+
 pub(super) fn build(
     body: &mut Content,
     cards: &[UsageCard],
@@ -152,20 +250,8 @@ pub(super) fn build(
     let card_width = (area - CARD_GAP * (columns - 1) as f32) / columns as f32;
     let inner = card_width - 2.0 - 2.0 * CARD_PAD_SIDE;
 
-    let value_font = font(FontKind::Mono, sizes.size(13.0), 600);
-    let prefix_font = font(FontKind::Mono, sizes.size(12.0), 400);
-    let reading_col = cards
-        .iter()
-        .flat_map(|card| &card.rows)
-        .map(|row| {
-            reading_width(
-                &reading_text(&row.reading, row.severity),
-                value_font,
-                prefix_font,
-                measure,
-            )
-        })
-        .fold(MIN_READING_WIDTH, f32::max);
+    let reading_col = reading_column_width(cards, &sizes, measure);
+    let reset_col = reset_column_width(cards, &sizes, measure);
 
     let mut y = CONTENT_PAD_TOP;
     for grid_row in cards.chunks(columns) {
@@ -178,6 +264,7 @@ pub(super) fn build(
                 Rect::new(x, y, card_width, 0.0),
                 inner,
                 reading_col,
+                reset_col,
                 &sizes,
                 measure,
             );
@@ -193,12 +280,14 @@ pub(super) fn build(
 }
 
 /// Adds one card at `at` and returns its height.
+#[allow(clippy::too_many_arguments)]
 fn card_shapes(
     body: &mut Content,
     card: &UsageCard,
     at: Rect,
     inner: f32,
     reading_col: f32,
+    reset_col: f32,
     sizes: &Sizes,
     measure: &dyn Measure,
 ) -> f32 {
@@ -215,7 +304,18 @@ fn card_shapes(
     title_shapes(body, card, ix, y, inner, title_h, sizes, measure);
     y += title_h;
     for row in &card.rows {
-        row_shapes(body, row, ix, y, inner, row_h, reading_col, sizes, measure);
+        row_shapes(
+            body,
+            row,
+            ix,
+            y,
+            inner,
+            row_h,
+            reading_col,
+            reset_col,
+            sizes,
+            measure,
+        );
         y += row_h;
     }
     y = notice_shapes(body, &card.notices, ix, y, inner, measure);
@@ -296,6 +396,7 @@ fn row_shapes(
     inner: f32,
     height: f32,
     reading_col: f32,
+    reset_col: f32,
     sizes: &Sizes,
     measure: &dyn Measure,
 ) {
@@ -303,7 +404,7 @@ fn row_shapes(
     let bar_x = ix + inner - BAR_WIDTH;
     let reading_right = bar_x - COLUMN_GAP;
     let reset_right = reading_right - reading_col - COLUMN_GAP;
-    let name_width = (reset_right - RESET_WIDTH - COLUMN_GAP - ix).max(0.0);
+    let name_width = (reset_right - reset_col - COLUMN_GAP - ix).max(0.0);
 
     // Name, and the faint `off` after it.
     let name_font = font(FontKind::Mono, sizes.size(13.0), 400);

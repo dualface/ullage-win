@@ -88,6 +88,13 @@ pub fn marks(icon: Icon) -> (f32, Vec<Mark>) {
                 width: 1.3,
             })],
         ),
+        Icon::Collapse => (
+            16.0,
+            vec![mark(Prim::Stroke {
+                d: "M9 3v4h4M7 13V9H3M13.5 2.5L9 7M2.5 13.5L7 9",
+                width: 1.3,
+            })],
+        ),
         Icon::Copy => (
             16.0,
             vec![
@@ -154,6 +161,7 @@ mod tests {
             Icon::MoreDots,
             Icon::Close,
             Icon::Expand,
+            Icon::Collapse,
             Icon::Copy,
             Icon::Warning,
             Icon::PlugOff,

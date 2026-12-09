@@ -120,6 +120,7 @@ impl App {
                 countdown: (0.0, 0),
                 pinned: prefs.always_on_top,
                 hover: None,
+                max_window_width: f32::MAX,
                 max_window_height: f32::MAX,
             },
             &*text,
@@ -210,6 +211,7 @@ impl App {
     /// window to it.
     pub fn rebuild_scene(&mut self) {
         let work = self.work_area();
+        let max_width = to_dip(work.right - work.left, self.dpi) - WORK_AREA_MARGIN;
         let max_height = to_dip(work.bottom - work.top, self.dpi) - WORK_AREA_MARGIN;
         let cards = match self.state.snapshots() {
             Some(snapshots) => usage_cards(snapshots, Utc::now()),
@@ -231,6 +233,7 @@ impl App {
                 countdown: countdown(&self.state, &self.schedule, Instant::now()),
                 pinned: self.prefs.always_on_top,
                 hover: self.hover,
+                max_window_width: max_width,
                 max_window_height: max_height,
             },
             &*self.text,
@@ -567,7 +570,7 @@ impl App {
                 self.run(Command::TogglePin);
             }
             Target::Hide => self.hide(),
-            Target::Expand => {
+            Target::Expand | Target::Collapse => {
                 self.run(Command::ToggleCompact);
             }
             Target::More => {

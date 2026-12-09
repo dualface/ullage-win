@@ -60,6 +60,34 @@ const STRIP: Metrics = Metrics {
 
 /// The least room kept between the name and the ring on the strip.
 pub(super) const STRIP_NAME_GAP: f32 = 8.0;
+/// The least room kept between the name and the ring on the full title bar.
+const FULL_NAME_GAP: f32 = 12.0;
+const FULL_BUTTON_GAP: f32 = 8.0;
+const FULL_LABEL_GAP: f32 = 4.0;
+
+/// The narrowest window whose full title bar holds everything: the icon, the
+/// name, the ring, the longest countdown label and the buttons, with
+/// [`FULL_NAME_GAP`] before the ring. It uses the same numbers as [`build`].
+pub(super) fn full_min_width(measure: &dyn Measure, unavailable: bool) -> f32 {
+    let m = &FULL;
+    let name_w = text_box_width(measure, "Ullage", font(FontKind::Ui, m.name_size, 600));
+    let label = countdown_label(REFRESH_SECS);
+    let label_w = text_box_width(measure, &label, font(FontKind::Mono, m.label_size, 400));
+    let buttons = if unavailable { 2.0 } else { 4.0 };
+    BORDER
+        + m.pad_left
+        + m.icon
+        + m.icon_gap
+        + name_w
+        + FULL_NAME_GAP
+        + m.ring
+        + m.ring_gap
+        + label_w
+        + FULL_LABEL_GAP
+        + buttons * (m.button.0 + FULL_BUTTON_GAP)
+        + m.pad_right
+        + BORDER
+}
 
 /// The narrowest window whose strip title bar holds everything: the icon,
 /// the name, the ring, the longest countdown label (`REFRESH_SECS` as
@@ -127,7 +155,7 @@ pub fn build(input: &Input, width: f32, strip: bool, measure: &dyn Measure) -> T
     // The buttons of the full title bar are 8 DIPs apart; the strip has one.
     // `right` is the next button's right edge: after a button it is that
     // button's left edge minus this gap.
-    let button_gap = if strip { 0.0 } else { 8.0 };
+    let button_gap = if strip { 0.0 } else { FULL_BUTTON_GAP };
     let mut add_button = |target: Target, icon: Icon, color: Role, shapes: &mut Vec<Shape>| {
         let rect = Rect::new(right - button_w, mid - button_h / 2.0, button_w, button_h);
         right = rect.x - button_gap;
@@ -162,6 +190,7 @@ pub fn build(input: &Input, width: f32, strip: bool, measure: &dyn Measure) -> T
         add_button(Target::Hide, Icon::Close, Role::Sub, &mut shapes);
         add_button(Target::More, Icon::MoreDots, Role::Sub, &mut shapes);
         if !unavailable {
+            add_button(Target::Collapse, Icon::Collapse, Role::Sub, &mut shapes);
             let (icon, color) = if input.pinned {
                 (Icon::Pin { filled: true }, Role::Text)
             } else {
@@ -183,7 +212,7 @@ pub fn build(input: &Input, width: f32, strip: bool, measure: &dyn Measure) -> T
     let label_right = if strip {
         right - metrics.ring_gap
     } else {
-        right - 4.0
+        right - FULL_LABEL_GAP
     };
     shapes.push(text(
         Rect::new(
@@ -243,6 +272,7 @@ mod tests {
             countdown: (92.0 / 120.0, 92),
             pinned: true,
             hover,
+            max_window_width: 5000.0,
             max_window_height: 1000.0,
         }
     }
@@ -256,20 +286,22 @@ mod tests {
     }
 
     #[test]
-    fn the_full_title_bar_has_three_buttons_of_the_specified_size() {
+    fn the_full_title_bar_has_four_buttons_of_the_specified_size() {
         let scene = build(&input(Layout::Columns, None), &FakeMeasure);
-        let (pin, more, hide) = (
+        let (pin, collapse, more, hide) = (
             hit(&scene, Target::Pin).unwrap(),
+            hit(&scene, Target::Collapse).unwrap(),
             hit(&scene, Target::More).unwrap(),
             hit(&scene, Target::Hide).unwrap(),
         );
-        for rect in [pin, more, hide] {
+        for rect in [pin, collapse, more, hide] {
             assert_eq!((rect.w, rect.h), (36.0, 32.0));
         }
         // 4 DIPs of padding inside the 1 DIP frame, 8 DIPs between buttons.
         assert_eq!(hide.right(), 800.0 - 1.0 - 4.0);
         assert_eq!(more.right(), hide.x - 8.0);
-        assert_eq!(pin.right(), more.x - 8.0);
+        assert_eq!(collapse.right(), more.x - 8.0);
+        assert_eq!(pin.right(), collapse.x - 8.0);
         // Centred in the 40 DIP bar.
         assert_eq!(hide.y, 1.0 + 4.0);
         assert!(hit(&scene, Target::Expand).is_none());
@@ -375,6 +407,7 @@ mod tests {
         assert_eq!((expand.w, expand.h), (32.0, 30.0));
         assert_eq!(expand.right(), 290.0 - 1.0 - 2.0);
         assert!(hit(&scene, Target::Pin).is_none());
+        assert!(hit(&scene, Target::Collapse).is_none());
         assert!(hit(&scene, Target::Hide).is_none());
         assert_eq!(scene.content_top, 1.0 + 34.0);
         let label = text_of(&scene.title, "1m32s");
@@ -506,6 +539,7 @@ mod tests {
         assert!(hit(&scene, Target::More).is_some());
         assert!(hit(&scene, Target::Hide).is_some());
         assert!(hit(&scene, Target::Pin).is_none());
+        assert!(hit(&scene, Target::Collapse).is_none());
         let liquid = scene.title.iter().any(|shape| {
             matches!(
                 shape,
@@ -516,5 +550,81 @@ mod tests {
             )
         });
         assert!(!liquid);
+    }
+
+    #[test]
+    fn the_least_width_of_the_full_title_bar_keeps_every_piece_separate() {
+        let mut input = input(Layout::Single, None);
+        input.countdown = (1.0, 120);
+        let width = title::full_min_width(&FakeMeasure, false);
+        let bar = title::build(&input, width, false, &FakeMeasure);
+        let scene = Scene {
+            width,
+            height: 0.0,
+            content_top: BORDER + bar.height,
+            view_height: 0.0,
+            content_height: 0.0,
+            title: bar.shapes,
+            content: Vec::new(),
+            hits: bar.hits,
+            card_rects: Vec::new(),
+        };
+        let icon = scene
+            .title
+            .iter()
+            .find_map(|shape| match shape {
+                Shape::Icon {
+                    icon: Icon::Container { .. },
+                    rect,
+                    ..
+                } => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        let ring = scene
+            .title
+            .iter()
+            .find_map(|shape| match shape {
+                Shape::Ring {
+                    cx,
+                    cy,
+                    radius,
+                    width,
+                    ..
+                } => {
+                    let reach = radius + width / 2.0;
+                    Some(Rect::new(cx - reach, cy - reach, 2.0 * reach, 2.0 * reach))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let mut pieces = vec![
+            ("icon", icon),
+            ("name", text_of(&scene.title, "Ullage").rect),
+            ("ring", ring),
+            ("label", text_of(&scene.title, "2m00s").rect),
+            ("pin", hit(&scene, Target::Pin).unwrap()),
+            ("collapse", hit(&scene, Target::Collapse).unwrap()),
+            ("more", hit(&scene, Target::More).unwrap()),
+            ("hide", hit(&scene, Target::Hide).unwrap()),
+        ];
+        pieces.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+        for (name, rect) in &pieces {
+            assert!(
+                rect.x >= BORDER
+                    && rect.right() <= width - BORDER
+                    && rect.y >= BORDER
+                    && rect.bottom() <= scene.content_top,
+                "{name} leaves the window: {rect:?}"
+            );
+        }
+        for pair in pieces.windows(2) {
+            assert!(
+                pair[0].1.right() <= pair[1].1.x,
+                "{} overlaps {}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
     }
 }

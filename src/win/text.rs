@@ -211,6 +211,7 @@ mod tests {
                         countdown: (1.0, 120),
                         pinned: false,
                         hover: None,
+                        max_window_width: 1920.0,
                         max_window_height: 1000.0,
                     },
                     &typography,

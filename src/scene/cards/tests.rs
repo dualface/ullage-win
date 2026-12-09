@@ -63,6 +63,7 @@ fn input<'a>(layout: Layout, cards: &'a [UsageCard]) -> Input<'a> {
         countdown: (1.0, 120),
         pinned: true,
         hover: None,
+        max_window_width: 5000.0,
         max_window_height: 5000.0,
     }
 }
@@ -73,10 +74,10 @@ fn two_columns_fill_a_grid_row_by_row_with_tops_aligned() {
     let scene = build(&input(Layout::Columns, &cards), &FakeMeasure);
     let rects = &scene.card_rects;
     assert_eq!(rects.len(), 3);
-    // 800 - 2 frame - 20 padding, minus an 8 DIP gap, shared by two.
-    assert_eq!(rects[0].w, 385.0);
+    let expected_w = (scene.width - 2.0 - 20.0 - 8.0) / 2.0;
+    assert_eq!(rects[0].w, expected_w);
     assert_eq!(rects[0].x, 10.0);
-    assert_eq!(rects[1].x, 10.0 + 385.0 + 8.0);
+    assert_eq!(rects[1].x, 10.0 + expected_w + 8.0);
     assert_eq!(rects[0].y, rects[1].y);
     assert_eq!(rects[2].x, 10.0);
     // The next grid row starts below the taller card of the first.
@@ -98,7 +99,7 @@ fn the_single_layout_stacks_full_width_cards() {
     let cards = sample_cards(2);
     let scene = build(&input(Layout::Single, &cards), &FakeMeasure);
     let rects = &scene.card_rects;
-    assert_eq!(rects[0].w, 400.0 - 2.0 - 20.0);
+    assert_eq!(rects[0].w, scene.width - 2.0 - 20.0);
     assert_eq!(rects[1].y, rects[0].y + rects[0].h + 8.0);
     assert_eq!(rects[0].x, rects[1].x);
 }
@@ -160,19 +161,7 @@ fn every_card_shares_one_reading_column_that_grows_with_the_widest_reading() {
 
 #[test]
 fn the_reading_column_is_at_least_72_and_then_as_wide_as_the_widest_reading() {
-    let name_width = |reading: Reading| {
-        let cards = vec![card(
-            "claude",
-            None,
-            "a",
-            vec![row("name", reading, None, None)],
-        )];
-        let scene = build(&input(Layout::Single, &cards), &FakeMeasure);
-        text_of(&scene.content, "name").rect.w
-    };
-    // The name column is what the reading column leaves; the name is short
-    // enough to fit both times, so look at the reading's left edge instead.
-    let reading_left = |reading: Reading, value: &str| {
+    let reading_right_and_card = |reading: Reading, value: &str| {
         let cards = vec![card(
             "claude",
             None,
@@ -182,17 +171,18 @@ fn the_reading_column_is_at_least_72_and_then_as_wide_as_the_widest_reading() {
         let scene = build(&input(Layout::Single, &cards), &FakeMeasure);
         let card = scene.card_rects[0];
         let end = text_of(&scene.content, value).rect.right();
-        (end, card.x)
+        (end, card)
     };
-    let _ = name_width;
     // The reading column ends 10 before the bar (68 wide), with the reset
     // column left of it.
-    let (end, card_x) = reading_left(Reading::Remaining("9%".into()), "9%");
-    let inner_right = card_x + 400.0 - 2.0 - 20.0 - 1.0 - 12.0;
+    let (end, short_card) = reading_right_and_card(Reading::Remaining("9%".into()), "9%");
+    let inner_right = short_card.right() - 1.0 - 12.0;
     assert_eq!(end, inner_right - 68.0 - 10.0);
-    // A long one moves nothing on the right, only the name column shrinks.
-    let (end_long, _) = reading_left(Reading::Credits("120 of 500".into()), "120 of 500");
-    assert_eq!(end_long, end);
+    // A reading wider than 72 widens the card and window so nothing is clipped.
+    let (end_long, long_card) =
+        reading_right_and_card(Reading::Credits("120 of 500".into()), "120 of 500");
+    assert_eq!(end_long, long_card.right() - 1.0 - 12.0 - 68.0 - 10.0);
+    assert!(long_card.w > short_card.w);
     let value_font = font(FontKind::Mono, 13.0, 600);
     let prefix_font = font(FontKind::Mono, 12.0, 400);
     let short = reading_text(&Reading::Remaining("9%".into()), None);
@@ -578,4 +568,121 @@ fn a_card_without_rows_still_has_a_title() {
     let scene = build(&input(Layout::Single, &cards), &FakeMeasure);
     text_of(&scene.content, "no summarized metrics");
     let _ = Utc.timestamp_opt(0, 0);
+}
+
+#[test]
+fn non_compact_layouts_grow_to_show_long_titles_and_rows_without_clipping() {
+    let mut long_row = row(
+        "sonnet_weekly_limit",
+        Reading::Credits("1200 of 5000".into()),
+        Some(0.24),
+        Some(4 * 86_400),
+    );
+    long_row.off = true;
+    let cards = vec![card(
+        "anthropic-enterprise",
+        Some("max_20x_team"),
+        "alice.smith@company.example.com",
+        vec![long_row],
+    )];
+
+    for layout in [Layout::Single, Layout::Columns] {
+        let mut inp = input(layout, &cards);
+        inp.text_size = 16;
+        let scene = build(&inp, &FakeMeasure);
+        let scale = 16.0 / 13.0;
+
+        // Every title part keeps its full measured width.
+        let provider = text_of(&scene.content, "anthropic-enterprise");
+        let plan = text_of(&scene.content, "max_20x_team");
+        let account = text_of(&scene.content, "alice.smith@company.example.com");
+        assert_eq!(
+            provider.rect.w,
+            text_box_width(
+                &FakeMeasure,
+                "anthropic-enterprise",
+                font(FontKind::Mono, 13.0 * scale, 700)
+            )
+        );
+        assert_eq!(
+            plan.rect.w,
+            text_box_width(
+                &FakeMeasure,
+                "max_20x_team",
+                font(FontKind::Mono, 12.0 * scale, 400)
+            )
+        );
+        assert_eq!(
+            account.rect.w,
+            text_box_width(
+                &FakeMeasure,
+                "alice.smith@company.example.com",
+                font(FontKind::Mono, 12.0 * scale, 400)
+            )
+        );
+        assert!(provider.rect.right() < plan.rect.x);
+        assert!(plan.rect.right() < account.rect.x);
+
+        // Row name, ` off`, reading prefix and value all keep full width without overlap.
+        let name = text_of(&scene.content, "sonnet_weekly_limit");
+        let off = text_of(&scene.content, " off");
+        let prefix = text_of(&scene.content, "credits");
+        let value = text_of(&scene.content, "1200 of 5000");
+        let name_font = font(FontKind::Mono, 13.0 * scale, 400);
+        assert_eq!(
+            name.rect.w,
+            text_box_width(&FakeMeasure, "sonnet_weekly_limit", name_font)
+        );
+        assert_eq!(off.rect.w, text_box_width(&FakeMeasure, " off", name_font));
+        assert!(off.rect.right() < prefix.rect.x);
+        assert!(prefix.rect.right() < value.rect.x);
+        assert!(value.rect.right() < scene.card_rects[0].right());
+    }
+}
+
+#[test]
+fn non_compact_width_respects_title_bar_floor_and_max_window_width() {
+    // Very short card is floored at the full title bar minimum width.
+    let short = vec![card("x", None, "a", Vec::new())];
+    let scene = build(&input(Layout::Single, &short), &FakeMeasure);
+    assert_eq!(scene.width, title::full_min_width(&FakeMeasure, false));
+
+    // A very wide card is capped at max_window_width.
+    let wide = vec![card(
+        "provider",
+        Some("plan"),
+        "a-very-long-account-identifier-that-would-exceed-a-small-screen",
+        vec![row(
+            "a_very_long_row_name",
+            Reading::Credits("123456 of 999999".into()),
+            Some(0.5),
+            Some(3600),
+        )],
+    )];
+    let mut inp = input(Layout::Single, &wide);
+    inp.max_window_width = 500.0;
+    let capped = build(&inp, &FakeMeasure);
+    assert_eq!(capped.width, 500.0);
+}
+
+#[test]
+fn non_compact_width_is_stable_across_percentage_and_reset_changes() {
+    let width_for = |pct: &str, resets_in: Option<i64>| {
+        let cards = vec![card(
+            "claude",
+            Some("max_20x"),
+            "account-0",
+            vec![row(
+                "weekly",
+                Reading::Remaining(pct.into()),
+                Some(0.5),
+                resets_in,
+            )],
+        )];
+        build(&input(Layout::Single, &cards), &FakeMeasure).width
+    };
+    let base = width_for("9%", Some(3600));
+    assert_eq!(width_for("100%", Some(4 * 86_400)), base);
+    assert_eq!(width_for("0%", None), base);
+    assert_eq!(width_for("50%", Some(20 * 86_400)), base);
 }

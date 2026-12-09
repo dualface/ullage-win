@@ -333,6 +333,7 @@ mod tests {
             countdown: (1.0, 120),
             pinned: true,
             hover: None,
+            max_window_width: 5000.0,
             max_window_height: 5000.0,
         }
     }

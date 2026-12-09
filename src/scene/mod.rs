@@ -132,6 +132,7 @@ pub enum Icon {
     MoreDots,
     Close,
     Expand,
+    Collapse,
     Copy,
     Warning,
     PlugOff,
@@ -178,6 +179,7 @@ pub enum Target {
     More,
     Hide,
     Expand,
+    Collapse,
     Copy,
     Retry,
     Guide,
@@ -212,6 +214,8 @@ pub struct Input<'a> {
     pub pinned: bool,
     /// The button the pointer is on.
     pub hover: Option<Target>,
+    /// Widest the window may be, in DIPs.
+    pub max_window_width: f32,
     /// Tallest the window may be, in DIPs.
     pub max_window_height: f32,
 }
@@ -284,13 +288,34 @@ impl Scene {
     }
 }
 
-/// The width of the window. The compact strip with accounts is as wide as
-/// its title bar and its widest line need, at most [`MAX_WIDTH_COMPACT`];
-/// that depends on the labels and the kinds of reading, never on a number. The other windows have a fixed width.
-pub fn window_width(layout: Layout, body: &Body, text_size: u32, measure: &dyn Measure) -> f32 {
+/// The width of the window. The expanded layouts with cards are as wide as
+/// their full title bar and their widest card need, capped at
+/// `max_window_width`. The compact strip with accounts is as wide as its title
+/// bar and its widest line need, at most [`MAX_WIDTH_COMPACT`]; that depends
+/// on the labels and the kinds of reading, never on a number. The loading,
+/// empty and unavailable states keep a fixed width.
+pub fn window_width(
+    layout: Layout,
+    body: &Body,
+    text_size: u32,
+    max_window_width: f32,
+    measure: &dyn Measure,
+) -> f32 {
     match (layout, body) {
-        (Layout::Columns, _) => WIDTH_COLUMNS,
-        (Layout::Single, _) | (Layout::Compact, Body::Unavailable(_)) => WIDTH_SINGLE,
+        (Layout::Columns | Layout::Single, Body::Cards(cards)) => {
+            let scale = text_size as f32 / BASE_TEXT_SIZE;
+            let min = title::full_min_width(measure, false);
+            min.max(cards::needed_width(cards, layout, scale, measure))
+                .min(max_window_width.max(min))
+        }
+        (Layout::Columns, _) => {
+            let min = title::full_min_width(measure, matches!(body, Body::Unavailable(_)));
+            WIDTH_COLUMNS.min(max_window_width.max(min))
+        }
+        (Layout::Single, _) | (Layout::Compact, Body::Unavailable(_)) => {
+            let min = title::full_min_width(measure, matches!(body, Body::Unavailable(_)));
+            WIDTH_SINGLE.min(max_window_width.max(min))
+        }
         (Layout::Compact, Body::Cards(cards)) => {
             let scale = text_size as f32 / BASE_TEXT_SIZE;
             title::strip_min_width(measure)
@@ -308,7 +333,13 @@ fn is_strip(layout: Layout, body: &Body) -> bool {
 }
 
 pub fn build(input: &Input, measure: &dyn Measure) -> Scene {
-    let width = window_width(input.layout, &input.body, input.text_size, measure);
+    let width = window_width(
+        input.layout,
+        &input.body,
+        input.text_size,
+        input.max_window_width,
+        measure,
+    );
     let strip = is_strip(input.layout, &input.body);
     let scale = input.text_size as f32 / BASE_TEXT_SIZE;
     let inner_width = width - 2.0 * BORDER;
@@ -456,6 +487,7 @@ mod tests {
             countdown: (1.0, 120),
             pinned: true,
             hover: None,
+            max_window_width: 5000.0,
             max_window_height: 2000.0,
         }
     }
@@ -463,7 +495,7 @@ mod tests {
     #[test]
     fn the_window_width_follows_the_layout() {
         let loading = Body::Loading;
-        let width = |layout, body: &Body| window_width(layout, body, 13, &FakeMeasure);
+        let width = |layout, body: &Body| window_width(layout, body, 13, 5000.0, &FakeMeasure);
         assert_eq!(width(Layout::Columns, &loading), 800.0);
         assert_eq!(width(Layout::Single, &loading), 400.0);
         assert_eq!(width(Layout::Compact, &loading), 290.0);
@@ -476,11 +508,11 @@ mod tests {
             crate::state::failure_for(&ullage_cli::usage_view::FetchError::DaemonUnavailable);
         let body = Body::Unavailable(&failure);
         assert_eq!(
-            window_width(Layout::Compact, &body, 13, &FakeMeasure),
+            window_width(Layout::Compact, &body, 13, 5000.0, &FakeMeasure),
             400.0
         );
         assert_eq!(
-            window_width(Layout::Columns, &body, 13, &FakeMeasure),
+            window_width(Layout::Columns, &body, 13, 5000.0, &FakeMeasure),
             800.0
         );
     }
@@ -546,7 +578,7 @@ mod tests {
         assert_eq!(scene.spot(x, y, 0.0), Spot::Client);
         // The blank half of the first grid row.
         assert_eq!(
-            scene.spot(700.0, scene.content_top + card.y + 5.0, 0.0),
+            scene.spot(scene.width - 50.0, scene.content_top + card.y + 5.0, 0.0),
             Spot::Drag
         );
     }

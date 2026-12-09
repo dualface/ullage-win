@@ -218,6 +218,7 @@ mod tests {
                 countdown: (0.0, 0),
                 pinned: true,
                 hover,
+                max_window_width: 5000.0,
                 max_window_height: 5000.0,
             },
             &FakeMeasure,
