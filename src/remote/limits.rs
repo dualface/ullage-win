@@ -58,8 +58,8 @@ const FIXED_WINDOW_NAME_BYTES: u64 = 8;
 ///   of it. The length of a window name is that of `id` plus `label` for a
 ///   window of kind `Other`, which is never below the display name the card
 ///   model makes of it (`window_display_name` is private to `ullage-core`).
-/// - per snapshot: `provider`, `plan` and `account_id`, the strings of the
-///   title of its card.
+/// - per snapshot: `provider`, `plan`, `label` (or `account_label`) and
+///   `account_id`, the strings of the title of its card.
 ///
 /// It is a figure to bound the work, not a measure of memory.
 pub fn within_limits(snapshots: &[SnapshotPayload]) -> bool {
@@ -93,6 +93,7 @@ fn snapshot_within_limits(
             .iter()
             .any(|name| name.chars().count() > MAX_METRIC_NAME_CHARACTERS)
         || !short(&snapshot.account_id)
+        || !short_option(snapshot.label.as_deref())
         || !short(usage.provider.as_str())
         || !short_option(usage.account_label.as_deref())
         || !short_option(usage.plan.as_deref())
@@ -101,6 +102,11 @@ fn snapshot_within_limits(
     }
     *expanded += len(usage.provider.as_str())
         + usage.plan.as_deref().map_or(0, len)
+        + snapshot
+            .label
+            .as_deref()
+            .or(usage.account_label.as_deref())
+            .map_or(0, len)
         + len(&snapshot.account_id);
     *expanded <= MAX_EXPANDED_BYTES
         && usage

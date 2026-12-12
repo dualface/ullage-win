@@ -50,6 +50,7 @@ pub(crate) fn other(id: &str, label: &str) -> UsageWindowKind {
 pub(crate) fn snapshot(account_id: &str, windows: Vec<UsageWindow>) -> SnapshotPayload {
     SnapshotPayload {
         account_id: account_id.into(),
+        label: None,
         usage: QueryOutcome::Complete {
             data: SubscriptionUsage {
                 provider: ProviderId::new("claude"),
@@ -172,8 +173,9 @@ fn the_number_of_readings_of_the_reply_is_limited() {
 #[test]
 fn the_length_of_every_string_is_limited_in_bytes() {
     type Set = fn(&mut SnapshotPayload, String);
-    let strings: [(&str, Set); 10] = [
+    let strings: [(&str, Set); 11] = [
         ("account_id", |snapshot, text| snapshot.account_id = text),
+        ("label", |snapshot, text| snapshot.label = Some(text)),
         ("provider", |snapshot, text| {
             usage_mut(snapshot).provider = ProviderId::new(text);
         }),
@@ -288,9 +290,13 @@ fn the_number_of_partial_failures_of_a_snapshot_is_limited() {
 /// the snapshot is exactly `size`. The title of the snapshot counts as much
 /// as it is long.
 fn expanded(mut one: SnapshotPayload, size: u64) -> Vec<SnapshotPayload> {
+    let label_len = one.label.as_deref().map(str::len);
     let data = usage_mut(&mut one);
     let title = (data.provider.as_str().len()
         + data.plan.as_deref().map_or(0, str::len)
+        + label_len
+            .or_else(|| data.account_label.as_deref().map(str::len))
+            .unwrap_or(0)
         + one.account_id.len()) as u64;
     let mut left = size - title;
     let fixed = FIXED_WINDOW_NAME_BYTES;

@@ -43,23 +43,22 @@ impl Sizes {
 }
 
 /// The widths the title of a card gets, after the longest part has been cut
-/// back: first the plan, then the account, and the provider last. A width
-/// of zero means the part is left out.
+/// back: first the label, and the provider last. A width of zero means the
+/// part is left out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TitleFit {
     pub provider: f32,
-    pub plan: f32,
-    pub account: f32,
+    pub label: f32,
 }
 
-pub(super) fn fit_title(avail: f32, provider: f32, plan: Option<f32>, account: f32) -> TitleFit {
-    let mut widths = [provider, plan.unwrap_or(0.0), account];
-    let total = |widths: &[f32; 3]| {
+pub(super) fn fit_title(avail: f32, provider: f32, label: f32) -> TitleFit {
+    let mut widths = [provider, label];
+    let total = |widths: &[f32; 2]| {
         let present = widths.iter().filter(|width| **width > 0.0).count();
         widths.iter().sum::<f32>() + COLUMN_GAP * present.saturating_sub(1) as f32
     };
-    // The plan is cut first, then the account, then the provider.
-    for index in [1, 2, 0] {
+    // The label is cut first, then the provider.
+    for index in [1, 0] {
         let excess = total(&widths) - avail;
         if excess <= 0.0 {
             break;
@@ -68,8 +67,7 @@ pub(super) fn fit_title(avail: f32, provider: f32, plan: Option<f32>, account: f
     }
     TitleFit {
         provider: widths[0],
-        plan: widths[1],
-        account: widths[2],
+        label: widths[1],
     }
 }
 
@@ -184,6 +182,14 @@ fn reset_column_width(cards: &[UsageCard], sizes: &Sizes, measure: &dyn Measure)
         .fold(RESET_WIDTH, f32::max)
 }
 
+fn title_label(card: &UsageCard) -> &str {
+    card.title
+        .label
+        .as_deref()
+        .filter(|label| !label.is_empty())
+        .unwrap_or(&card.title.account)
+}
+
 /// The window width that fits every card without cutting any title, row
 /// name, reset, reading or notice tag.
 pub(super) fn needed_width(
@@ -197,8 +203,7 @@ pub(super) fn needed_width(
     let reading_col = reading_column_width(cards, &sizes, measure);
     let reset_col = reset_column_width(cards, &sizes, measure);
     let provider_font = font(FontKind::Mono, sizes.size(13.0), 700);
-    let plan_font = font(FontKind::Mono, sizes.size(12.0), 400);
-    let account_font = plan_font;
+    let label_font = font(FontKind::Mono, sizes.size(12.0), 400);
     let name_font = font(FontKind::Mono, sizes.size(13.0), 400);
     let notice_font = font(FontKind::Ui, 12.0, 400);
     let off_w = text_box_width(measure, " off", name_font);
@@ -206,14 +211,8 @@ pub(super) fn needed_width(
     let mut inner = 0.0f32;
     for card in cards {
         let provider_w = text_box_width(measure, &card.title.provider, provider_font);
-        let plan_w = card
-            .title
-            .plan
-            .as_deref()
-            .filter(|plan| !plan.is_empty())
-            .map(|plan| text_box_width(measure, plan, plan_font));
-        let account_w = text_box_width(measure, &card.title.account, account_font);
-        let title_w = provider_w + plan_w.map_or(0.0, |w| COLUMN_GAP + w) + COLUMN_GAP + account_w;
+        let label_w = text_box_width(measure, title_label(card), label_font);
+        let title_w = provider_w + COLUMN_GAP + label_w;
         inner = inner.max(title_w);
 
         for row in &card.rows {
@@ -339,13 +338,11 @@ fn title_shapes(
     measure: &dyn Measure,
 ) {
     let provider_font = font(FontKind::Mono, sizes.size(13.0), 700);
-    let plan_font = font(FontKind::Mono, sizes.size(12.0), 400);
-    let account_font = plan_font;
+    let label_font = font(FontKind::Mono, sizes.size(12.0), 400);
+    let label = title_label(card);
     let provider_w = text_box_width(measure, &card.title.provider, provider_font);
-    let plan = card.title.plan.as_deref().filter(|plan| !plan.is_empty());
-    let plan_w = plan.map(|plan| text_box_width(measure, plan, plan_font));
-    let account_w = text_box_width(measure, &card.title.account, account_font);
-    let fit = fit_title(inner, provider_w, plan_w, account_w);
+    let label_w = text_box_width(measure, label, label_font);
+    let fit = fit_title(inner, provider_w, label_w);
 
     let mut shape = |x: f32, width: f32, value: &str, font, color, align| {
         if width > 0.0 {
@@ -367,21 +364,11 @@ fn title_shapes(
         Role::Accent,
         Align::Left,
     );
-    if let Some(plan) = plan {
-        shape(
-            ix + fit.provider + COLUMN_GAP,
-            fit.plan,
-            plan,
-            plan_font,
-            Role::Sub,
-            Align::Left,
-        );
-    }
     shape(
-        ix + inner - fit.account,
-        fit.account,
-        &card.title.account,
-        account_font,
+        ix + inner - fit.label,
+        fit.label,
+        label,
+        label_font,
         Role::Faint,
         Align::Right,
     );

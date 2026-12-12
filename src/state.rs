@@ -272,6 +272,7 @@ mod tests {
         let now = Utc.with_ymd_and_hms(2026, 9, 20, 12, 0, 0).unwrap();
         let snapshot = SnapshotPayload {
             account_id: "a".into(),
+            label: None,
             usage: QueryOutcome::Complete {
                 data: SubscriptionUsage {
                     provider: ProviderId::new("claude"),

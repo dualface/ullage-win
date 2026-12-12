@@ -41,17 +41,28 @@ fn lowest_row(card: &UsageCard) -> Option<&UsageRow> {
 }
 
 /// The label of each account on the strip, in the order of `cards`: the
-/// provider alone when it has one account, otherwise `provider-1`,
-/// `provider-2`, ... in the order the accounts come.
+/// account's label when it has one, otherwise the provider alone when it has
+/// one unlabeled account, or `provider-1`, `provider-2`, ... in the order the
+/// unlabeled accounts come.
 pub fn labels(cards: &[UsageCard]) -> Vec<String> {
     let mut totals: HashMap<&str, usize> = HashMap::new();
     for card in cards {
-        *totals.entry(card.title.provider.as_str()).or_default() += 1;
+        if card.title.label.as_deref().is_none_or(str::is_empty) {
+            *totals.entry(card.title.provider.as_str()).or_default() += 1;
+        }
     }
     let mut seen: HashMap<&str, usize> = HashMap::new();
     cards
         .iter()
         .map(|card| {
+            if let Some(label) = card
+                .title
+                .label
+                .as_deref()
+                .filter(|label| !label.is_empty())
+            {
+                return label.to_owned();
+            }
             let provider = card.title.provider.as_str();
             if totals[provider] == 1 {
                 return provider.to_owned();
@@ -102,11 +113,16 @@ mod tests {
     }
 
     fn card_of(provider: &str, rows: Vec<UsageRow>) -> UsageCard {
+        card_with_label(provider, None, rows)
+    }
+
+    fn card_with_label(provider: &str, label: Option<&str>, rows: Vec<UsageRow>) -> UsageCard {
         UsageCard {
             title: UsageTitle {
                 provider: provider.into(),
                 plan: None,
                 account: "a".into(),
+                label: label.map(Into::into),
             },
             rows,
             notices: Vec::new(),
@@ -195,6 +211,27 @@ mod tests {
         assert_eq!(
             labels(&cards),
             ["claude-1", "codex", "claude-2", "claude-3"]
+        );
+    }
+
+    #[test]
+    fn an_account_with_a_label_shows_its_label_and_unlabeled_ones_fall_back_to_provider() {
+        let cards = vec![
+            card_with_label("agy", Some("agy-ultra-20x"), Vec::new()),
+            card_with_label("agy", Some("agy-ultra-5x"), Vec::new()),
+            card_with_label("agy", None, Vec::new()),
+            card_with_label("claude", Some(""), Vec::new()),
+            card_with_label("claude", None, Vec::new()),
+        ];
+        assert_eq!(
+            labels(&cards),
+            [
+                "agy-ultra-20x",
+                "agy-ultra-5x",
+                "agy",
+                "claude-1",
+                "claude-2"
+            ]
         );
     }
 

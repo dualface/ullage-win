@@ -66,6 +66,7 @@ mod imp {
     ) -> SnapshotPayload {
         SnapshotPayload {
             account_id: id.into(),
+            label: None,
             usage: QueryOutcome::Complete {
                 data: SubscriptionUsage {
                     provider: ProviderId::new(provider),

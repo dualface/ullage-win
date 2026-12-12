@@ -22,6 +22,7 @@ pub fn card(provider: &str, plan: Option<&str>, account: &str, rows: Vec<UsageRo
             provider: provider.into(),
             plan: plan.map(Into::into),
             account: account.into(),
+            label: None,
         },
         rows,
         notices: Vec::new(),
@@ -192,34 +193,25 @@ fn the_reading_column_is_at_least_72_and_then_as_wide_as_the_widest_reading() {
 }
 
 #[test]
-fn a_title_that_does_not_fit_loses_its_plan_first_then_the_account_then_the_provider() {
-    // 3 + 10 + 3 + 10 + 3 = 29 DIPs of text and gaps.
+fn a_title_that_does_not_fit_loses_its_label_first_then_the_provider() {
+    // 3 + 10 + 3 = 16 DIPs of text and gap.
     assert_eq!(
-        fit_title(29.0, 3.0, Some(3.0), 3.0),
+        fit_title(16.0, 3.0, 3.0),
         TitleFit {
             provider: 3.0,
-            plan: 3.0,
-            account: 3.0
+            label: 3.0,
         }
     );
-    // Two short: the plan gives up what is missing.
-    let fit = fit_title(27.0, 3.0, Some(30.0), 3.0);
-    assert_eq!((fit.provider, fit.account), (3.0, 3.0));
-    assert_eq!(fit.plan, 27.0 - 3.0 - 3.0 - 20.0);
-    // No room for a plan at all: it is dropped with its gap.
-    let fit = fit_title(17.0, 3.0, Some(30.0), 4.0);
-    assert_eq!((fit.plan, fit.provider, fit.account), (0.0, 3.0, 4.0));
-    // Then the account.
-    let fit = fit_title(20.0, 3.0, Some(30.0), 30.0);
-    assert_eq!(fit.plan, 0.0);
+    // Short: the label gives up what is missing.
+    let fit = fit_title(20.0, 3.0, 30.0);
     assert_eq!(fit.provider, 3.0);
-    assert_eq!(fit.account, 20.0 - 3.0 - 10.0);
+    assert_eq!(fit.label, 20.0 - 3.0 - 10.0);
+    // No room for a label at all: it is dropped with its gap.
+    let fit = fit_title(10.0, 3.0, 30.0);
+    assert_eq!((fit.provider, fit.label), (3.0, 0.0));
     // The provider last.
-    let fit = fit_title(5.0, 30.0, Some(30.0), 30.0);
-    assert_eq!((fit.plan, fit.account, fit.provider), (0.0, 0.0, 5.0));
-    // No plan, no gap for it.
-    let fit = fit_title(16.0, 3.0, None, 3.0);
-    assert_eq!((fit.provider, fit.account), (3.0, 3.0));
+    let fit = fit_title(5.0, 30.0, 30.0);
+    assert_eq!((fit.label, fit.provider), (0.0, 5.0));
 }
 
 fn drawn(scene: &Scene) -> Vec<(String, Role)> {
@@ -230,13 +222,17 @@ fn drawn(scene: &Scene) -> Vec<(String, Role)> {
 }
 
 #[test]
-fn a_card_title_is_provider_plan_and_account() {
-    let cards = sample_cards(1);
+fn a_card_title_is_provider_and_label_or_account_without_plan() {
+    let mut cards = sample_cards(2);
+    cards[0].title.label = Some("work".into());
+    cards[1].title.label = None;
     let scene = build(&input(Layout::Single, &cards), &FakeMeasure);
     let shown = drawn(&scene);
     assert!(shown.contains(&("claude".into(), Role::Accent)));
-    assert!(shown.contains(&("max_20x".into(), Role::Sub)));
-    assert!(shown.contains(&("account-0".into(), Role::Faint)));
+    assert!(shown.contains(&("work".into(), Role::Faint)));
+    assert!(shown.contains(&("account-1".into(), Role::Faint)));
+    assert!(!shown.iter().any(|(text, _)| text == "max_20x"));
+    assert!(!shown.iter().any(|(text, _)| text == "account-0"));
     let provider = text_of(&scene.content, "claude");
     assert_eq!(provider.font.weight, 700);
     assert_eq!(provider.font.kind, FontKind::Mono);
@@ -579,12 +575,14 @@ fn non_compact_layouts_grow_to_show_long_titles_and_rows_without_clipping() {
         Some(4 * 86_400),
     );
     long_row.off = true;
-    let cards = vec![card(
+    let mut c = card(
         "anthropic-enterprise",
         Some("max_20x_team"),
-        "alice.smith@company.example.com",
+        "account-1",
         vec![long_row],
-    )];
+    );
+    c.title.label = Some("alice.smith@company.example.com".into());
+    let cards = vec![c];
 
     for layout in [Layout::Single, Layout::Columns] {
         let mut inp = input(layout, &cards);
@@ -594,8 +592,7 @@ fn non_compact_layouts_grow_to_show_long_titles_and_rows_without_clipping() {
 
         // Every title part keeps its full measured width.
         let provider = text_of(&scene.content, "anthropic-enterprise");
-        let plan = text_of(&scene.content, "max_20x_team");
-        let account = text_of(&scene.content, "alice.smith@company.example.com");
+        let label = text_of(&scene.content, "alice.smith@company.example.com");
         assert_eq!(
             provider.rect.w,
             text_box_width(
@@ -605,23 +602,14 @@ fn non_compact_layouts_grow_to_show_long_titles_and_rows_without_clipping() {
             )
         );
         assert_eq!(
-            plan.rect.w,
-            text_box_width(
-                &FakeMeasure,
-                "max_20x_team",
-                font(FontKind::Mono, 12.0 * scale, 400)
-            )
-        );
-        assert_eq!(
-            account.rect.w,
+            label.rect.w,
             text_box_width(
                 &FakeMeasure,
                 "alice.smith@company.example.com",
                 font(FontKind::Mono, 12.0 * scale, 400)
             )
         );
-        assert!(provider.rect.right() < plan.rect.x);
-        assert!(plan.rect.right() < account.rect.x);
+        assert!(provider.rect.right() < label.rect.x);
 
         // Row name, ` off`, reading prefix and value all keep full width without overlap.
         let name = text_of(&scene.content, "sonnet_weekly_limit");

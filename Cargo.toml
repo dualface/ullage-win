@@ -12,8 +12,8 @@ description = "A floating Windows window that shows ullage subscription usage"
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ullage-client = { git = "https://github.com/dualface/ullage-cli.git", rev = "bc4bfce79979f95785932b252d60a2fdf4792703" }
-ullage-protocol = { git = "https://github.com/dualface/ullage-cli.git", rev = "bc4bfce79979f95785932b252d60a2fdf4792703" }
+ullage-client = { git = "https://github.com/dualface/ullage-cli.git", rev = "a19b393371883f71a3425875de511805fb437fb8" }
+ullage-protocol = { git = "https://github.com/dualface/ullage-cli.git", rev = "a19b393371883f71a3425875de511805fb437fb8" }
 
 [target.'cfg(windows)'.dependencies]
 windows-numerics = "0.3"
