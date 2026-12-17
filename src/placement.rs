@@ -11,6 +11,16 @@ pub struct Edges {
 }
 
 impl Edges {
+    /// The point in the middle of the rectangle. The monitor a window is on
+    /// is the one under this point: a window across two monitors belongs to
+    /// the one that has its middle, not to the one with the larger part.
+    pub fn center(&self) -> (i32, i32) {
+        (
+            self.left + (self.right - self.left) / 2,
+            self.top + (self.bottom - self.top) / 2,
+        )
+    }
+
     fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
@@ -112,6 +122,17 @@ pub fn context_menu_origin(point: (i32, i32), window: (i32, i32), dpi: u32) -> (
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_center_of_a_window_is_its_middle_point() {
+        let window = Edges {
+            left: -100,
+            top: 10,
+            right: 300,
+            bottom: 111,
+        };
+        assert_eq!(window.center(), (100, 60));
+    }
+
     use super::*;
 
     #[test]

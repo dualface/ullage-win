@@ -24,10 +24,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, HTCAPTION, HTCLIENT, IDC_ARROW, KillTimer, LoadCursorW, MSG,
     RegisterClassExW, RegisterWindowMessageW, SPI_SETWORKAREA, SW_SHOW, SetTimer,
     SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_HOTKEY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_DPICHANGED, WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_HOTKEY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCRBUTTONDOWN,
+    WM_NCRBUTTONUP, WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    WM_WINDOWPOSCHANGED, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::BOOL;
 use windows::core::{PCWSTR, w};
@@ -269,9 +270,19 @@ fn dispatch(app: &mut App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Reply {
             }
             Reply::Default
         }
-        WM_EXITSIZEMOVE => {
-            app.save_prefs();
+        WM_ENTERSIZEMOVE => {
+            app.begin_drag();
             Reply::Done(0)
+        }
+        WM_EXITSIZEMOVE => {
+            app.end_drag();
+            Reply::Done(0)
+        }
+        // The window procedure keeps the default treatment, which sends the
+        // size and move messages.
+        WM_WINDOWPOSCHANGED => {
+            app.window_moved();
+            Reply::Default
         }
         // The window is not closed by the system: it hides. Quitting is the
         // menu's job, and the installer's.

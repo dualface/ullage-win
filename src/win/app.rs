@@ -13,8 +13,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1Factory,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow, PAINTSTRUCT,
+    BeginPaint, EndPaint, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, PAINTSTRUCT,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, UnregisterHotKey};
@@ -96,6 +96,13 @@ pub struct App {
     pair_dialog: OnePlace,
     tray_icon: Option<HICON>,
     tray_mode: Mode,
+    /// The monitor the scene was last fitted for. A window that moves to
+    /// another monitor gets a new fit, because the work area limits its size.
+    monitor: Option<HMONITOR>,
+    /// The user is dragging the window, in the loop of the system. The fit
+    /// then changes the size only: the window follows the mouse, and moving
+    /// it here would fight the drag.
+    dragging: bool,
 }
 
 fn to_dip(pixels: i32, dpi: u32) -> f32 {
@@ -151,6 +158,8 @@ impl App {
             pair_dialog: OnePlace::default(),
             tray_icon: None,
             tray_mode: registry::system_mode(),
+            monitor: None,
+            dragging: false,
         }
     }
 
@@ -178,9 +187,22 @@ impl App {
         rect
     }
 
+    /// The monitor the window is on: the one under the middle of the window.
+    fn current_monitor(&self) -> HMONITOR {
+        let rect = self.window_rect();
+        let (x, y) = Edges {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+        .center();
+        unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) }
+    }
+
     fn work_area(&self) -> Edges {
         unsafe {
-            let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
+            let monitor = self.current_monitor();
             let mut info = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
@@ -211,6 +233,7 @@ impl App {
     /// Builds the scene from the current state and time, and resizes the
     /// window to it.
     pub fn rebuild_scene(&mut self) {
+        self.monitor = Some(self.current_monitor());
         let work = self.work_area();
         let max_width = to_dip(work.right - work.left, self.dpi) - WORK_AREA_MARGIN;
         let max_height = to_dip(work.bottom - work.top, self.dpi) - WORK_AREA_MARGIN;
@@ -279,16 +302,14 @@ impl App {
             return;
         }
         let (x, y) = keep_inside(self.work_area(), (rect.left, rect.top), (width, height));
+        // While the user drags the window, only its size changes.
+        let flags = if self.dragging {
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE
+        } else {
+            SWP_NOZORDER | SWP_NOACTIVATE
+        };
         unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                None,
-                x,
-                y,
-                width,
-                height,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            let _ = SetWindowPos(self.hwnd, None, x, y, width, height, flags);
         }
         let dpi = self.dpi;
         if let Some(renderer) = &mut self.renderer {
@@ -354,6 +375,28 @@ impl App {
             let _ = EndPaint(self.hwnd, &paint);
         }
         self.redraw();
+    }
+
+    /// The window was moved or resized. When it now lies on another monitor,
+    /// the limits of its size are those of that monitor, so it is fitted
+    /// again at once instead of at the next tick.
+    pub fn window_moved(&mut self) {
+        if self.monitor != Some(self.current_monitor()) {
+            self.rebuild_scene();
+        }
+    }
+
+    /// The user begins to drag the window.
+    pub fn begin_drag(&mut self) {
+        self.dragging = true;
+    }
+
+    /// The user lets the window go: it is fitted to the monitor it is on.
+    /// It stays where it was put, also across two monitors.
+    pub fn end_drag(&mut self) {
+        self.dragging = false;
+        self.rebuild_scene();
+        self.save_prefs();
     }
 
     pub fn dpi_changed(&mut self, dpi: u32, suggested: RECT) {
