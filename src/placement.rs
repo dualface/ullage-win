@@ -137,6 +137,8 @@ pub fn context_menu_origin(point: (i32, i32), window: (i32, i32), dpi: u32) -> (
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn the_anchor_of_a_window_does_not_move_when_its_size_changes() {
         let window = |bottom| Edges {
