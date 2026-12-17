@@ -39,6 +39,7 @@ use super::text::Typography;
 use super::tray;
 use super::util::{pcwstr, wide};
 use crate::contract::GUIDE_URL;
+use crate::display::tidy_cards;
 use crate::menu::{Command, MenuState};
 use crate::pair_form::OnePlace;
 use crate::placement::{
@@ -214,7 +215,7 @@ impl App {
         let max_width = to_dip(work.right - work.left, self.dpi) - WORK_AREA_MARGIN;
         let max_height = to_dip(work.bottom - work.top, self.dpi) - WORK_AREA_MARGIN;
         let cards = match self.state.snapshots() {
-            Some(snapshots) => usage_cards(snapshots, Utc::now()),
+            Some(snapshots) => tidy_cards(usage_cards(snapshots, Utc::now())),
             None => Vec::new(),
         };
         let body = match &self.state {

@@ -56,6 +56,13 @@ mod imp {
         }
     }
 
+    fn labelled(id: &str, label: &str) -> UsageWindowKind {
+        UsageWindowKind::Other {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+
     fn account(
         provider: &str,
         plan: &str,
@@ -108,6 +115,40 @@ mod imp {
                     window(FiveHours, 21.0, 2 * H + 43 * 60, now),
                     window(Weekly, 27.0, 4 * D + 3 * H, now),
                     window(other("fable"), 0.0, 4 * D + 3 * H, now),
+                ],
+                now,
+            ),
+            account(
+                "claude",
+                "max_5x",
+                "account-2",
+                false,
+                vec![
+                    window(FiveHours, 40.0, 2 * H + 43 * 60, now),
+                    window(Weekly, 100.0, 4 * D + 3 * H, now),
+                    window(other("fable"), 10.0, 4 * D + 3 * H, now),
+                ],
+                now,
+            ),
+            account(
+                "agy",
+                "Ultra",
+                "account-3",
+                false,
+                vec![
+                    window(
+                        labelled("gemini-weekly", "Gemini Models weekly"),
+                        25.0,
+                        4 * D,
+                        now,
+                    ),
+                    window(labelled("gemini-5h", "Gemini Models 5h"), 60.0, 3 * H, now),
+                    window(
+                        labelled("3p-weekly", "Claude and GPT models weekly"),
+                        5.0,
+                        4 * D,
+                        now,
+                    ),
                 ],
                 now,
             ),

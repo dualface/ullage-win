@@ -2,7 +2,7 @@
 //! and how many bar cells. The card model says what a row means; the rules
 //! here are the window's own.
 
-use ullage_cli::usage_view::{Reading, Severity, UsageRow};
+use ullage_cli::usage_view::{Reading, Severity, UsageCard, UsageRow};
 
 use crate::theme::Role;
 
@@ -92,8 +92,61 @@ pub fn countdown_label(seconds: u64) -> String {
     format!("{}m{:02}s", seconds / 60, seconds % 60)
 }
 
+/// The prefix ullage-cli puts on the rows of the Gemini models, which the
+/// window leaves out: the card already says which subscription it is.
+const GEMINI_PREFIX: &str = "Gemini Models ";
+/// What the window calls the rows ullage-cli names `Claude and GPT models ...`.
+const CLAUDE_AND_GPT_PREFIX: &str = "Claude and GPT models ";
+
+/// The cards as the window shows them: some rows are hidden and some renamed.
+/// - Claude shows only its weekly row once that one is used up, because
+///   nothing else is usable then.
+/// - Grok shows only its `GrokBuild` row, when it has one.
+/// - The rows of the Gemini models lose their `Gemini Models` prefix, and
+///   the `Claude and GPT models` prefix reads `Claude`.
+pub fn tidy_cards(mut cards: Vec<UsageCard>) -> Vec<UsageCard> {
+    for card in &mut cards {
+        match card.title.provider.as_str() {
+            "claude" => hide_after_weekly_used_up(card),
+            "grok" => keep_grok_build(card),
+            _ => {}
+        }
+        rename_gemini_rows(card);
+    }
+    cards
+}
+
+fn hide_after_weekly_used_up(card: &mut UsageCard) {
+    let used_up = card
+        .rows
+        .iter()
+        .any(|row| row.name == "weekly" && row.reading == Reading::UsedUp);
+    if used_up {
+        card.rows.retain(|row| row.name == "weekly");
+    }
+}
+
+fn keep_grok_build(card: &mut UsageCard) {
+    let is_build = |row: &UsageRow| row.name.eq_ignore_ascii_case("GrokBuild");
+    if card.rows.iter().any(is_build) {
+        card.rows.retain(is_build);
+    }
+}
+
+fn rename_gemini_rows(card: &mut UsageCard) {
+    for row in &mut card.rows {
+        if let Some(rest) = row.name.strip_prefix(GEMINI_PREFIX) {
+            row.name = rest.to_owned();
+        } else if let Some(rest) = row.name.strip_prefix(CLAUDE_AND_GPT_PREFIX) {
+            row.name = format!("Claude {rest}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use ullage_cli::usage_view::UsageTitle;
+
     use super::*;
 
     fn row(reading: Reading, ratio: Option<f64>, severity: Option<Severity>) -> UsageRow {
@@ -105,6 +158,96 @@ mod tests {
             remaining_ratio: ratio,
             severity,
         }
+    }
+
+    fn named_row(name: &str, reading: Reading) -> UsageRow {
+        UsageRow {
+            name: name.into(),
+            reading,
+            off: false,
+            resets_in: None,
+            remaining_ratio: None,
+            severity: None,
+        }
+    }
+
+    fn card_of(provider: &str, rows: &[(&str, Reading)]) -> UsageCard {
+        UsageCard {
+            title: UsageTitle {
+                provider: provider.into(),
+                plan: None,
+                account: "a".into(),
+                label: None,
+            },
+            rows: rows
+                .iter()
+                .map(|(name, reading)| named_row(name, reading.clone()))
+                .collect(),
+            notices: Vec::new(),
+        }
+    }
+
+    fn names(card: &UsageCard) -> Vec<&str> {
+        card.rows.iter().map(|row| row.name.as_str()).collect()
+    }
+
+    fn left() -> Reading {
+        Reading::Remaining("40%".into())
+    }
+
+    #[test]
+    fn claude_keeps_only_weekly_once_weekly_is_used_up() {
+        let rows = [
+            ("5h", left()),
+            ("weekly", Reading::UsedUp),
+            ("fable", left()),
+        ];
+        let cards = tidy_cards(vec![card_of("claude", &rows)]);
+        assert_eq!(names(&cards[0]), ["weekly"]);
+    }
+
+    #[test]
+    fn claude_keeps_every_row_while_weekly_has_quota() {
+        let rows = [
+            ("5h", Reading::UsedUp),
+            ("weekly", left()),
+            ("fable", left()),
+        ];
+        let cards = tidy_cards(vec![card_of("claude", &rows)]);
+        assert_eq!(names(&cards[0]), ["5h", "weekly", "fable"]);
+    }
+
+    #[test]
+    fn other_providers_keep_every_row_when_weekly_is_used_up() {
+        let rows = [("5h", left()), ("weekly", Reading::UsedUp)];
+        let cards = tidy_cards(vec![card_of("codex", &rows)]);
+        assert_eq!(names(&cards[0]), ["5h", "weekly"]);
+    }
+
+    #[test]
+    fn grok_shows_only_grok_build() {
+        let rows = [("weekly", left()), ("GrokBuild", left())];
+        let cards = tidy_cards(vec![card_of("grok", &rows)]);
+        assert_eq!(names(&cards[0]), ["GrokBuild"]);
+    }
+
+    #[test]
+    fn grok_without_grok_build_keeps_its_rows() {
+        let rows = [("weekly", left())];
+        let cards = tidy_cards(vec![card_of("grok", &rows)]);
+        assert_eq!(names(&cards[0]), ["weekly"]);
+    }
+
+    #[test]
+    fn gemini_rows_lose_their_prefixes() {
+        let rows = [
+            ("Gemini Models weekly", left()),
+            ("Gemini Models 5h", left()),
+            ("Claude and GPT models weekly", left()),
+        ];
+        // The provider may be any agy instance.
+        let cards = tidy_cards(vec![card_of("agy-2", &rows)]);
+        assert_eq!(names(&cards[0]), ["weekly", "5h", "Claude weekly"]);
     }
 
     #[test]
