@@ -11,14 +11,12 @@ pub struct Edges {
 }
 
 impl Edges {
-    /// The point in the middle of the rectangle. The monitor a window is on
-    /// is the one under this point: a window across two monitors belongs to
-    /// the one that has its middle, not to the one with the larger part.
-    pub fn center(&self) -> (i32, i32) {
-        (
-            self.left + (self.right - self.left) / 2,
-            self.top + (self.bottom - self.top) / 2,
-        )
+    /// The point that says which monitor a window is on: its top left
+    /// corner. A fit that changes the size and keeps the corner cannot move
+    /// the window to another monitor, so a window across two monitors does
+    /// not flip between two sizes. The middle of the window would.
+    pub fn anchor(&self) -> (i32, i32) {
+        (self.left, self.top)
     }
 
     fn contains(&self, x: i32, y: i32) -> bool {
@@ -101,6 +99,23 @@ pub fn keep_inside(work: Edges, (x, y): (i32, i32), size: (i32, i32)) -> (i32, i
     )
 }
 
+/// Where a window of `size` goes after its size changed. While the user
+/// drags it, or lets it go, it stays where it is: the place is the user's,
+/// also across two monitors. Otherwise it moves just far enough to lie inside
+/// `work`.
+pub fn fit_position(
+    work: Edges,
+    pos: (i32, i32),
+    size: (i32, i32),
+    keep_place: bool,
+) -> (i32, i32) {
+    if keep_place {
+        pos
+    } else {
+        keep_inside(work, pos, size)
+    }
+}
+
 /// The gap between the top left corner of the window and a context menu the
 /// keyboard opened.
 const KEYBOARD_MENU_INSET_DIP: i32 = 8;
@@ -123,17 +138,36 @@ pub fn context_menu_origin(point: (i32, i32), window: (i32, i32), dpi: u32) -> (
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_center_of_a_window_is_its_middle_point() {
-        let window = Edges {
+    fn the_anchor_of_a_window_does_not_move_when_its_size_changes() {
+        let window = |bottom| Edges {
             left: -100,
-            top: 10,
+            top: -420,
             right: 300,
-            bottom: 111,
+            bottom,
         };
-        assert_eq!(window.center(), (100, 60));
+        assert_eq!(window(580).anchor(), (-100, -420));
+        assert_eq!(window(268).anchor(), window(580).anchor());
     }
 
-    use super::*;
+    #[test]
+    fn a_window_that_is_kept_in_place_stays_across_two_monitors() {
+        // The upper monitor ends at y = 0; the window hangs over the edge.
+        let upper = Edges {
+            left: 0,
+            top: -1080,
+            right: 1920,
+            bottom: 0,
+        };
+        assert_eq!(
+            fit_position(upper, (100, -420), (400, 688), true),
+            (100, -420)
+        );
+        // Without the flag it is pulled inside the work area.
+        assert_eq!(
+            fit_position(upper, (100, -420), (400, 688), false),
+            (100, -688)
+        );
+    }
 
     #[test]
     fn a_context_menu_opens_at_the_cursor_or_inside_the_window_for_the_keyboard() {

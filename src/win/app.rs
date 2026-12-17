@@ -43,7 +43,7 @@ use crate::display::tidy_cards;
 use crate::menu::{Command, MenuState};
 use crate::pair_form::OnePlace;
 use crate::placement::{
-    Edges, context_menu_origin, keep_inside, restore_position, to_px, window_size_px,
+    Edges, context_menu_origin, fit_position, keep_inside, restore_position, to_px, window_size_px,
 };
 use crate::prefs::{Connection, Prefs, save};
 use crate::remote::address::RemoteAddress;
@@ -187,7 +187,7 @@ impl App {
         rect
     }
 
-    /// The monitor the window is on: the one under the middle of the window.
+    /// The monitor the window is on: the one under its top left corner.
     fn current_monitor(&self) -> HMONITOR {
         let rect = self.window_rect();
         let (x, y) = Edges {
@@ -196,7 +196,7 @@ impl App {
             right: rect.right,
             bottom: rect.bottom,
         }
-        .center();
+        .anchor();
         unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) }
     }
 
@@ -301,8 +301,14 @@ impl App {
         if rect.right - rect.left == width && rect.bottom - rect.top == height {
             return;
         }
-        let (x, y) = keep_inside(self.work_area(), (rect.left, rect.top), (width, height));
-        // While the user drags the window, only its size changes.
+        // While the user drags the window, and when they let it go, only its
+        // size changes.
+        let (x, y) = fit_position(
+            self.work_area(),
+            (rect.left, rect.top),
+            (width, height),
+            self.dragging,
+        );
         let flags = if self.dragging {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE
         } else {
@@ -394,8 +400,9 @@ impl App {
     /// The user lets the window go: it is fitted to the monitor it is on.
     /// It stays where it was put, also across two monitors.
     pub fn end_drag(&mut self) {
-        self.dragging = false;
+        // The last fit still keeps the place the user chose.
         self.rebuild_scene();
+        self.dragging = false;
         self.save_prefs();
     }
 
