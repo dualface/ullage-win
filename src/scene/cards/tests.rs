@@ -655,46 +655,59 @@ fn non_compact_width_respects_title_bar_floor_and_max_window_width() {
 
 #[test]
 fn a_used_up_weekly_row_is_drawn_and_its_five_hour_row_is_not() {
-    let hidden = card(
+    // Wider than the kept rows and the title bar. While the weekly quota is
+    // open this row sets the window width; after it is used up the window
+    // matches a card that never had the row. A shorter name would let a
+    // regression that still measures hidden rows keep the same width.
+    let wide = "5h-auto-session-window-wider-than-weekly-opus-and-the-title-bar";
+    let opus = row(
+        "Weekly Opus",
+        Reading::Remaining("10%".into()),
+        Some(0.1),
+        None,
+    );
+    let five_hour = || row(wide, Reading::Remaining("40%".into()), Some(0.4), None);
+    let weekly = |reading, ratio| row("weekly", reading, Some(ratio), Some(4 * 86_400));
+    let used_up = card(
+        "claude",
+        None,
+        "a",
+        vec![five_hour(), weekly(Reading::UsedUp, 0.0), opus.clone()],
+    );
+    let still_open = card(
         "claude",
         None,
         "a",
         vec![
-            row("5h", Reading::Remaining("40%".into()), Some(0.4), None),
-            row("weekly", Reading::UsedUp, Some(0.0), Some(4 * 86_400)),
-            row(
-                "Weekly Opus",
-                Reading::Remaining("10%".into()),
-                Some(0.1),
-                None,
-            ),
+            five_hour(),
+            weekly(Reading::Remaining("12%".into()), 0.12),
+            opus.clone(),
         ],
     );
-    let kept = card(
+    let absent = card(
         "claude",
         None,
         "a",
-        vec![
-            row("weekly", Reading::UsedUp, Some(0.0), Some(4 * 86_400)),
-            row(
-                "Weekly Opus",
-                Reading::Remaining("10%".into()),
-                Some(0.1),
-                None,
-            ),
-        ],
+        vec![weekly(Reading::UsedUp, 0.0), opus],
     );
-    let scene = build(&input(Layout::Single, &[hidden]), &FakeMeasure);
-    let open = build(&input(Layout::Single, &[kept]), &FakeMeasure);
+    let scene = build(&input(Layout::Single, &[used_up]), &FakeMeasure);
+    let open = build(&input(Layout::Single, &[still_open]), &FakeMeasure);
+    let baseline = build(&input(Layout::Single, &[absent]), &FakeMeasure);
     let names: Vec<&str> = texts(&scene.content)
         .iter()
         .map(|text| text.text.as_str())
         .collect();
-    assert!(!names.contains(&"5h"));
+    let open_names: Vec<&str> = texts(&open.content)
+        .iter()
+        .map(|text| text.text.as_str())
+        .collect();
+    assert!(!names.contains(&wide));
     assert!(names.contains(&"weekly"));
     assert!(names.contains(&"Weekly Opus"));
-    assert_eq!(scene.card_rects[0].h, open.card_rects[0].h);
-    assert_eq!(scene.width, open.width);
+    assert!(open_names.contains(&wide));
+    assert!(open.width > scene.width);
+    assert_eq!(scene.card_rects[0].h, baseline.card_rects[0].h);
+    assert_eq!(scene.width, baseline.width);
 }
 
 #[test]
