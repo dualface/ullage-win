@@ -6,7 +6,7 @@ use super::{
     Align, BORDER, CARD_GAP, CONTENT_PAD_BOTTOM, CONTENT_PAD_SIDE, CONTENT_PAD_TOP, Content,
     DotFill, FontKind, Icon, Measure, Rect, Shape, font, text, text_box_width,
 };
-use crate::display::{BAR_CELLS, Bar, ReadingText, bar, reading_text};
+use crate::display::{BAR_CELLS, Bar, ReadingText, bar, reading_text, shown_rows};
 use crate::prefs::Layout;
 use crate::theme::Role;
 
@@ -141,7 +141,7 @@ fn reading_column_width(cards: &[UsageCard], sizes: &Sizes, measure: &dyn Measur
     let prefix_font = font(FontKind::Mono, sizes.size(12.0), 400);
     cards
         .iter()
-        .flat_map(|card| &card.rows)
+        .flat_map(shown_rows)
         .map(|row| {
             reading_width(
                 &reading_text(&row.reading, row.severity),
@@ -177,7 +177,7 @@ fn reset_width(row: &UsageRow, sizes: &Sizes, measure: &dyn Measure) -> f32 {
 fn reset_column_width(cards: &[UsageCard], sizes: &Sizes, measure: &dyn Measure) -> f32 {
     cards
         .iter()
-        .flat_map(|card| &card.rows)
+        .flat_map(shown_rows)
         .map(|row| reset_width(row, sizes, measure))
         .fold(RESET_WIDTH, f32::max)
 }
@@ -215,7 +215,7 @@ pub(super) fn needed_width(
         let title_w = provider_w + COLUMN_GAP + label_w;
         inner = inner.max(title_w);
 
-        for row in &card.rows {
+        for row in shown_rows(card) {
             let name_w =
                 text_box_width(measure, &row.name, name_font) + if row.off { off_w } else { 0.0 };
             let row_w =
@@ -302,7 +302,7 @@ fn card_shapes(
     let mut y = at.y + 1.0 + CARD_PAD_TOP;
     title_shapes(body, card, ix, y, inner, title_h, sizes, measure);
     y += title_h;
-    for row in &card.rows {
+    for row in shown_rows(card) {
         row_shapes(
             body,
             row,

@@ -2,7 +2,9 @@
 //! and how many bar cells. The card model says what a row means; the rules
 //! here are the window's own.
 
-use ullage_cli::usage_view::{Reading, Severity, UsageRow};
+use std::collections::HashSet;
+
+use ullage_cli::usage_view::{Reading, Severity, UsageCard, UsageRow};
 
 use crate::theme::Role;
 
@@ -90,6 +92,69 @@ pub fn bar(row: &UsageRow, cells: u8) -> Option<Bar> {
 /// padded to two digits.
 pub fn countdown_label(seconds: u64) -> String {
     format!("{}m{:02}s", seconds / 60, seconds % 60)
+}
+
+/// Rows an expanded card draws.
+///
+/// A weekly quota that is used up hides the 5h limit of the same pool.
+/// That session window cannot be spent, so the row would only repeat the
+/// weekly one. Other weekly names, such as `Weekly Opus` or `weekly spend`,
+/// are separate quotas and hide nothing.
+pub(crate) fn shown_rows(card: &UsageCard) -> Vec<&UsageRow> {
+    let exhausted = exhausted_weekly_pools(&card.rows);
+    if exhausted.is_empty() {
+        return card.rows.iter().collect();
+    }
+    card.rows
+        .iter()
+        .filter(|row| row_stays(&row.name, &exhausted))
+        .collect()
+}
+
+fn exhausted_weekly_pools(rows: &[UsageRow]) -> HashSet<&str> {
+    rows.iter()
+        .filter(|row| quota_used_up(row))
+        .filter_map(|row| weekly_pool(&row.name))
+        .collect()
+}
+
+/// Used up when the reading says so, or when nothing of the quota is left.
+fn quota_used_up(row: &UsageRow) -> bool {
+    matches!(row.reading, Reading::UsedUp) || row.remaining_ratio.is_some_and(|ratio| ratio <= 0.0)
+}
+
+fn row_stays(name: &str, exhausted: &HashSet<&str>) -> bool {
+    five_hour_pool(name).is_none_or(|pool| !exhausted.contains(pool))
+}
+
+/// Pool key of a weekly quota row. `""` is the account's own weekly window
+/// (`weekly`, `weekly-usage`). A grouped window keeps the words before
+/// ` weekly`, as in `Gemini Models weekly`.
+fn weekly_pool(name: &str) -> Option<&str> {
+    if name == "weekly" || name == "weekly-usage" {
+        return Some("");
+    }
+    name.strip_suffix(" weekly").filter(|stem| !stem.is_empty())
+}
+
+/// Pool key of a 5h limit row. Extra metrics of the bare window (`5h-5.3`,
+/// `5h auto`) share `""`. A grouped window keeps the words before ` 5h`.
+fn five_hour_pool(name: &str) -> Option<&str> {
+    if name == "5h" || name == "5h-usage" || name.starts_with("5h-") || name.starts_with("5h ") {
+        return Some("");
+    }
+    if let Some(stem) = name.strip_suffix(" 5h").filter(|stem| !stem.is_empty()) {
+        return Some(stem);
+    }
+    for marker in [" 5h-", " 5h "] {
+        if let Some(index) = name.rfind(marker) {
+            let stem = &name[..index];
+            if !stem.is_empty() {
+                return Some(stem);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -205,6 +270,92 @@ mod tests {
         )
         .unwrap();
         assert_eq!((low.filled, low.color), (2, Role::Low));
+    }
+
+    #[test]
+    fn a_used_up_weekly_pool_hides_only_its_five_hour_rows() {
+        let open = row_names(vec![
+            quota("5h", Reading::Remaining("40%".into()), Some(0.4)),
+            quota("weekly", Reading::Remaining("12%".into()), Some(0.12)),
+        ]);
+        assert_eq!(open, ["5h", "weekly"]);
+
+        let gone = row_names(vec![
+            quota("5h", Reading::Remaining("40%".into()), Some(0.4)),
+            quota("5h-5.3", Reading::Remaining("20%".into()), Some(0.2)),
+            quota("5h auto", Reading::Remaining("30%".into()), Some(0.3)),
+            quota("weekly", Reading::UsedUp, Some(0.0)),
+            quota("weekly-5.3", Reading::Remaining("80%".into()), Some(0.8)),
+            quota("Weekly Opus", Reading::UsedUp, Some(0.0)),
+        ]);
+        assert_eq!(gone, ["weekly", "weekly-5.3", "Weekly Opus"]);
+
+        let by_ratio = row_names(vec![
+            quota("5h-usage", Reading::Remaining("40%".into()), Some(0.4)),
+            quota("weekly-usage", Reading::Remaining("0%".into()), Some(0.0)),
+        ]);
+        assert_eq!(by_ratio, ["weekly-usage"]);
+
+        let groups = row_names(vec![
+            quota(
+                "Gemini Models 5h",
+                Reading::Remaining("75%".into()),
+                Some(0.75),
+            ),
+            quota(
+                "Gemini Models 5h-auto",
+                Reading::Remaining("10%".into()),
+                Some(0.1),
+            ),
+            quota("Gemini Models weekly", Reading::UsedUp, Some(0.0)),
+            quota(
+                "Claude and GPT models 5h",
+                Reading::Remaining("90%".into()),
+                Some(0.9),
+            ),
+            quota(
+                "Claude and GPT models weekly",
+                Reading::Remaining("50%".into()),
+                Some(0.5),
+            ),
+        ]);
+        assert_eq!(
+            groups,
+            [
+                "Gemini Models weekly",
+                "Claude and GPT models 5h",
+                "Claude and GPT models weekly",
+            ]
+        );
+
+        let spend = row_names(vec![
+            quota("5h", Reading::Remaining("40%".into()), Some(0.4)),
+            quota("weekly spend", Reading::UsedUp, None),
+        ]);
+        assert_eq!(spend, ["5h", "weekly spend"]);
+    }
+
+    fn quota(name: &str, reading: Reading, ratio: Option<f64>) -> UsageRow {
+        let mut row = row(reading, ratio, None);
+        row.name = name.into();
+        row
+    }
+
+    fn row_names(rows: Vec<UsageRow>) -> Vec<String> {
+        let card = UsageCard {
+            title: ullage_cli::usage_view::UsageTitle {
+                provider: "p".into(),
+                plan: None,
+                account: "a".into(),
+                label: None,
+            },
+            rows,
+            notices: Vec::new(),
+        };
+        shown_rows(&card)
+            .into_iter()
+            .map(|row| row.name.clone())
+            .collect()
     }
 
     #[test]

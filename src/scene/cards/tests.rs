@@ -654,6 +654,50 @@ fn non_compact_width_respects_title_bar_floor_and_max_window_width() {
 }
 
 #[test]
+fn a_used_up_weekly_row_is_drawn_and_its_five_hour_row_is_not() {
+    let hidden = card(
+        "claude",
+        None,
+        "a",
+        vec![
+            row("5h", Reading::Remaining("40%".into()), Some(0.4), None),
+            row("weekly", Reading::UsedUp, Some(0.0), Some(4 * 86_400)),
+            row(
+                "Weekly Opus",
+                Reading::Remaining("10%".into()),
+                Some(0.1),
+                None,
+            ),
+        ],
+    );
+    let kept = card(
+        "claude",
+        None,
+        "a",
+        vec![
+            row("weekly", Reading::UsedUp, Some(0.0), Some(4 * 86_400)),
+            row(
+                "Weekly Opus",
+                Reading::Remaining("10%".into()),
+                Some(0.1),
+                None,
+            ),
+        ],
+    );
+    let scene = build(&input(Layout::Single, &[hidden]), &FakeMeasure);
+    let open = build(&input(Layout::Single, &[kept]), &FakeMeasure);
+    let names: Vec<&str> = texts(&scene.content)
+        .iter()
+        .map(|text| text.text.as_str())
+        .collect();
+    assert!(!names.contains(&"5h"));
+    assert!(names.contains(&"weekly"));
+    assert!(names.contains(&"Weekly Opus"));
+    assert_eq!(scene.card_rects[0].h, open.card_rects[0].h);
+    assert_eq!(scene.width, open.width);
+}
+
+#[test]
 fn non_compact_width_is_stable_across_percentage_and_reset_changes() {
     let width_for = |pct: &str, resets_in: Option<i64>| {
         let cards = vec![card(
