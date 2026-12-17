@@ -2,7 +2,7 @@
 //! and how many bar cells. The card model says what a row means; the rules
 //! here are the window's own.
 
-use ullage_cli::usage_view::{Reading, Severity, UsageCard, UsageRow};
+use ullage_cli::usage_view::{Reading, Severity, UsageCard, UsageNotice, UsageRow};
 
 use crate::theme::Role;
 
@@ -101,7 +101,7 @@ const CLAUDE_AND_GPT_PREFIX: &str = "Claude and GPT models ";
 /// The cards as the window shows them: some rows are hidden and some renamed.
 /// - Claude shows only its weekly row once that one is used up, because
 ///   nothing else is usable then.
-/// - Grok shows only its `GrokBuild` row, when it has one.
+/// - Grok shows only its `GrokBuild` row; a card left without rows says so.
 /// - The rows of the Gemini models lose their `Gemini Models` prefix, and
 ///   the `Claude and GPT models` prefix reads `Claude`.
 pub fn tidy_cards(mut cards: Vec<UsageCard>) -> Vec<UsageCard> {
@@ -127,9 +127,10 @@ fn hide_after_weekly_used_up(card: &mut UsageCard) {
 }
 
 fn keep_grok_build(card: &mut UsageCard) {
-    let is_build = |row: &UsageRow| row.name.eq_ignore_ascii_case("GrokBuild");
-    if card.rows.iter().any(is_build) {
-        card.rows.retain(is_build);
+    card.rows
+        .retain(|row| row.name.eq_ignore_ascii_case("GrokBuild"));
+    if card.rows.is_empty() && !card.notices.contains(&UsageNotice::NoMetrics) {
+        card.notices.push(UsageNotice::NoMetrics);
     }
 }
 
@@ -232,10 +233,11 @@ mod tests {
     }
 
     #[test]
-    fn grok_without_grok_build_keeps_its_rows() {
-        let rows = [("weekly", left())];
+    fn grok_without_grok_build_shows_no_rows_and_says_so() {
+        let rows = [("weekly", left()), ("chat", left())];
         let cards = tidy_cards(vec![card_of("grok", &rows)]);
-        assert_eq!(names(&cards[0]), ["weekly"]);
+        assert!(cards[0].rows.is_empty());
+        assert_eq!(cards[0].notices, [UsageNotice::NoMetrics]);
     }
 
     #[test]
