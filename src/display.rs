@@ -133,7 +133,14 @@ fn keep_grok_usage(card: &mut UsageCard) {
     // depending on which other metrics share the card.
     card.rows.retain_mut(|row| match row.name.as_str() {
         "usage" => true,
-        "weekly" | "weekly-usage" | "monthly" | "monthly-usage" => {
+        // The pinned client renders monthly_pool literally, with the
+        // window prefix still attached when it is the only row.
+        "weekly"
+        | "weekly-usage"
+        | "monthly"
+        | "monthly-usage"
+        | "monthly pool"
+        | "monthly  monthly pool" => {
             row.name = "usage".into();
             true
         }
@@ -302,10 +309,20 @@ mod tests {
     fn grok_shows_the_pool_in_both_views_regardless_of_product() {
         use crate::remote::limits::tests::{now, reading, snapshot, usage_mut, window};
         use ullage_cli::usage_view::usage_cards;
-        use ullage_protocol::{ProviderId, UsageWindowKind};
+        use ullage_protocol::{
+            ProviderId,
+            UsageWindowKind::{Monthly, Weekly},
+        };
 
-        for product in [None, Some("product:GrokBuild"), Some("product:GrokBot")] {
-            let mut pool = reading("weekly_pool");
+        for (kind, pool_name, product) in [
+            (Weekly, "weekly_pool", None),
+            (Weekly, "weekly_pool", Some("product:GrokBuild")),
+            (Weekly, "weekly_pool", Some("product:GrokBot")),
+            (Monthly, "monthly_pool", None),
+            (Monthly, "monthly_pool", Some("product:GrokBot")),
+            (Monthly, "total", Some("product:GrokBuild")),
+        ] {
+            let mut pool = reading(pool_name);
             pool.limit = Some(100.0);
             pool.used = 2.0;
             let mut metrics = vec![pool];
@@ -315,13 +332,13 @@ mod tests {
                 detail.used = 80.0;
                 metrics.push(detail);
             }
-            let mut weekly = window(UsageWindowKind::Weekly, metrics);
-            weekly.resets_at = Some(now() + chrono::Duration::hours(1));
-            let mut account = snapshot("grok", vec![weekly]);
+            let mut period = window(kind, metrics);
+            period.resets_at = Some(now() + chrono::Duration::hours(1));
+            let mut account = snapshot("grok", vec![period]);
             usage_mut(&mut account).provider = ProviderId::new("grok");
             let cards = tidy_cards(usage_cards(&[account], now()));
             let card = &cards[0];
-            assert_eq!(names(card), ["usage"], "{product:?}");
+            assert_eq!(names(card), ["usage"], "{pool_name} {product:?}");
             assert!(card.notices.is_empty());
             let row = crate::compact::strip_row(card).unwrap();
             assert_eq!(row.reading, Reading::Remaining("98%".into()));
