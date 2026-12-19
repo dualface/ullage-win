@@ -103,14 +103,14 @@ const CLAUDE_AND_GPT_PREFIX: &str = "Claude and GPT models ";
 /// The cards as the window shows them: some rows are hidden and some renamed.
 /// - Claude shows only its weekly row once that one is used up, because
 ///   nothing else is usable then.
-/// - Grok shows only its `GrokBuild` row; a card left without rows says so.
+/// - Grok shows the shared usage pool, independent of product names.
 /// - The rows of the Gemini models lose their `Gemini Models` prefix, and
 ///   the `Claude and GPT models` prefix reads `Claude`.
 pub fn tidy_cards(mut cards: Vec<UsageCard>) -> Vec<UsageCard> {
     for card in &mut cards {
         match card.title.provider.as_str() {
             "claude" => hide_after_weekly_used_up(card),
-            "grok" => keep_grok_build(card),
+            "grok" => keep_grok_usage(card),
             _ => {}
         }
         rename_gemini_rows(card);
@@ -128,9 +128,17 @@ fn hide_after_weekly_used_up(card: &mut UsageCard) {
     }
 }
 
-fn keep_grok_build(card: &mut UsageCard) {
-    card.rows
-        .retain(|row| row.name.eq_ignore_ascii_case("GrokBuild"));
+fn keep_grok_usage(card: &mut UsageCard) {
+    // usage_view can omit either the period or the "usage" suffix
+    // depending on which other metrics share the card.
+    card.rows.retain_mut(|row| match row.name.as_str() {
+        "usage" => true,
+        "weekly" | "weekly-usage" | "monthly" | "monthly-usage" => {
+            row.name = "usage".into();
+            true
+        }
+        _ => false,
+    });
     if card.rows.is_empty() && !card.notices.contains(&UsageNotice::NoMetrics) {
         card.notices.push(UsageNotice::NoMetrics);
     }
@@ -291,15 +299,50 @@ mod tests {
     }
 
     #[test]
-    fn grok_shows_only_grok_build() {
-        let rows = [("weekly", left()), ("GrokBuild", left())];
-        let cards = tidy_cards(vec![card_of("grok", &rows)]);
-        assert_eq!(names(&cards[0]), ["GrokBuild"]);
+    fn grok_shows_the_pool_in_both_views_regardless_of_product() {
+        use crate::remote::limits::tests::{now, reading, snapshot, usage_mut, window};
+        use ullage_cli::usage_view::usage_cards;
+        use ullage_protocol::{ProviderId, UsageWindowKind};
+
+        for product in [None, Some("product:GrokBuild"), Some("product:GrokBot")] {
+            let mut pool = reading("weekly_pool");
+            pool.limit = Some(100.0);
+            pool.used = 2.0;
+            let mut metrics = vec![pool];
+            if let Some(name) = product {
+                let mut detail = reading(name);
+                detail.limit = Some(100.0);
+                detail.used = 80.0;
+                metrics.push(detail);
+            }
+            let mut weekly = window(UsageWindowKind::Weekly, metrics);
+            weekly.resets_at = Some(now() + chrono::Duration::hours(1));
+            let mut account = snapshot("grok", vec![weekly]);
+            usage_mut(&mut account).provider = ProviderId::new("grok");
+            let cards = tidy_cards(usage_cards(&[account], now()));
+            let card = &cards[0];
+            assert_eq!(names(card), ["usage"], "{product:?}");
+            assert!(card.notices.is_empty());
+            let row = crate::compact::strip_row(card).unwrap();
+            assert_eq!(row.reading, Reading::Remaining("98%".into()));
+            assert_eq!(row.remaining_ratio, Some(0.98));
+            assert_eq!(row.resets_in, Some(3600));
+        }
     }
 
     #[test]
-    fn grok_without_grok_build_shows_no_rows_and_says_so() {
-        let rows = [("weekly", left()), ("chat", left())];
+    fn grok_normalizes_period_labels_without_losing_used_up_state() {
+        for name in ["weekly-usage", "monthly-usage", "monthly"] {
+            let rows = [(name, Reading::UsedUp), ("Balance", left())];
+            let cards = tidy_cards(vec![card_of("grok", &rows)]);
+            assert_eq!(names(&cards[0]), ["usage"]);
+            assert_eq!(cards[0].rows[0].reading, Reading::UsedUp);
+        }
+    }
+
+    #[test]
+    fn grok_without_usage_shows_no_rows_and_says_so() {
+        let rows = [("GrokBuild", left()), ("GrokBot", left())];
         let cards = tidy_cards(vec![card_of("grok", &rows)]);
         assert!(cards[0].rows.is_empty());
         assert_eq!(cards[0].notices, [UsageNotice::NoMetrics]);
